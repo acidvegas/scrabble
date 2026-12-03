@@ -16,6 +16,11 @@ docker rm -f scrabble 2>/dev/null || true
 docker run -d \
 	--name scrabble \
 	--restart unless-stopped \
+	--cap-drop ALL \
+	--security-opt no-new-privileges \
+	--read-only \
+	--tmpfs /tmp \
+	--tmpfs /home/app:uid=10105,gid=10105 \
 	-p 127.0.0.1:1337:1337 \
 	-v scrabble_data:/data \
 	"$@" \

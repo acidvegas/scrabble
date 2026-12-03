@@ -22,7 +22,7 @@ COPY scrabble/ .
 # Persistent data directory (mount a volume here for room/metrics persistence)
 ENV SCRABBLE_DATA_DIR=/data
 # Run as an unprivileged user that owns only the data directory
-RUN adduser -D -u 10001 app && mkdir -p /data && chown app:app /data
+RUN adduser -D -u 10105 app && mkdir -p /data && chown app:app /data
 
 # Write app logs to docker logs immediately
 ENV PYTHONUNBUFFERED=1
