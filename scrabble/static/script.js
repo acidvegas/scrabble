@@ -2090,26 +2090,26 @@ async function renderActiveRooms() {
 	if (!el) return;
 	const map = loadRoomsMap();
 	const urlRid = getUrlRoomId();
-	// Finished rooms stay on the server for rematches, so ask which rooms are still in play: drop the ones that are gone, hide the ones that are over.
+	// Finished rooms stay on the server for rematches, so ask which rooms still exist: drop the ones that are gone, mark the ones that are over so their final results can still be opened.
 	const live = await Promise.all(Object.keys(map).filter(r => r !== urlRid).map(async (r) => {
 		try {
 			const d = await (await fetch(`/room_exists/${encodeURIComponent(r)}`)).json();
 			if (!d.exists) { delRoomCred(r); return null; }
-			return d.game_over ? null : r;
+			return { r, over: !!d.game_over };
 		} catch (e) {
-			return r;
+			return { r, over: false };
 		}
 	}));
-	const rids = live.filter(Boolean);
-	if (rids.length === 0) {
+	const rooms = live.filter(Boolean);
+	if (rooms.length === 0) {
 		el.classList.add('hidden');
 		el.innerHTML = '';
 		return;
 	}
-	rids.sort((a, b) => (map[b].lastSeen || 0) - (map[a].lastSeen || 0));
-	const buttons = rids.map(r => `<button class="active-room-btn" data-rid="${r}">${r}</button>`).join('');
+	rooms.sort((a, b) => (map[b.r].lastSeen || 0) - (map[a.r].lastSeen || 0));
+	const buttons = rooms.map(({ r, over }) => `<button class="active-room-btn" data-rid="${r}">${r}${over ? ' · final' : ''}</button>`).join('');
 	el.classList.remove('hidden');
-	el.innerHTML = `<span class="active-rooms-label">Active games</span><div class="active-rooms-list">${buttons}</div>`;
+	el.innerHTML = `<span class="active-rooms-label">Your games</span><div class="active-rooms-list">${buttons}</div>`;
 	el.querySelectorAll('.active-room-btn').forEach(b => {
 		b.addEventListener('click', async () => {
 			const r = b.dataset.rid;
