@@ -1877,6 +1877,8 @@ html.colorblind .score-bubble.bubble-invalid::before { content: '✗ '; }
 @media (orientation: portrait) and (max-width: 1099px) {
 	.board-wrap { flex: 0 1 100vw; }
 	#info-panel { flex: 1 0 34px; max-height: none; justify-content: center; container-type: size; }
+	body.zoomed #info-panel { display: none; }
+	body.zoomed .board-wrap { flex: 1 1 0; }
 }
 @container (min-height: 92px) {
 	#info-panel > #last-box { display: none; }

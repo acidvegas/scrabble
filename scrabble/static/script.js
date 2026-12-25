@@ -986,12 +986,6 @@ function sharePendingSoon() {
 	}, 80);
 }
 
-function getViewportSize() {
-	const wrap = boardEl.parentElement;
-	if (!wrap) return boardEl.offsetWidth || 0;
-	return Math.min(wrap.clientWidth, wrap.clientHeight);
-}
-
 function applyZoom() {
 	if (zoomState.active) {
 		boardEl.style.transform = `translate(${zoomState.tx}px, ${zoomState.ty}px) scale(${zoomScale()})`;
@@ -1000,31 +994,32 @@ function applyZoom() {
 	}
 }
 
+// Keep the zoomed board covering the space around it, or centered where it is smaller than that space
+function clampAxis(t, space, offset, size) {
+	const slack = space - size;
+	return (slack > 0 ? slack / 2 : Math.max(slack, Math.min(0, t + offset))) - offset;
+}
+
 function clampPan() {
-	const V = getViewportSize();
-	const B = boardEl.offsetWidth || V;
-	const min = V - B * zoomScale();
-	if (zoomState.tx > 0) zoomState.tx = 0;
-	if (zoomState.tx < min) zoomState.tx = min;
-	if (zoomState.ty > 0) zoomState.ty = 0;
-	if (zoomState.ty < min) zoomState.ty = min;
+	const wrap = boardEl.parentElement;
+	const size = boardEl.offsetWidth * zoomScale();
+	zoomState.tx = clampAxis(zoomState.tx, wrap.clientWidth, boardEl.offsetLeft, size);
+	zoomState.ty = clampAxis(zoomState.ty, wrap.clientHeight, boardEl.offsetTop, size);
 }
 
 function panToCell(r, c) {
 	if (!zoomState.active) return;
-	const V = getViewportSize();
-	const B = boardEl.offsetWidth || V;
-	const cellSize = B / boardSize;
-	const cx = cellSize * (c + 0.5);
-	const cy = cellSize * (r + 0.5);
-	zoomState.tx = V / 2 - cx * zoomScale();
-	zoomState.ty = V / 2 - cy * zoomScale();
+	const wrap = boardEl.parentElement;
+	const cellSize = boardEl.offsetWidth / boardSize * zoomScale();
+	zoomState.tx = wrap.clientWidth / 2 - boardEl.offsetLeft - cellSize * (c + 0.5);
+	zoomState.ty = wrap.clientHeight / 2 - boardEl.offsetTop - cellSize * (r + 0.5);
 	clampPan();
 	applyZoom();
 }
 
 function zoomIn(focusR, focusC) {
 	zoomState.active = true;
+	document.body.classList.add('zoomed'); // phones hide the panel above the board, so measure after this
 	if (focusR != null && focusC != null) {
 		panToCell(focusR, focusC);
 	} else {
@@ -1034,6 +1029,7 @@ function zoomIn(focusR, focusC) {
 
 function zoomOut() {
 	zoomState.active = false;
+	document.body.classList.remove('zoomed');
 	zoomState.tx = 0;
 	zoomState.ty = 0;
 	applyZoom();
@@ -1269,9 +1265,9 @@ function onPinchPointerEnd(e) {
 	if (pinchPointers.size < 2) pinchActive = false;
 }
 
-window.addEventListener('resize', () => {
+new ResizeObserver(() => {
 	if (zoomState.active) { clampPan(); applyZoom(); }
-});
+}).observe(boardEl.parentElement);
 
 document.addEventListener('pointerdown', onPinchPointerDown, { passive: false, capture: true });
 document.addEventListener('pointermove', onPinchPointerMove, { passive: false, capture: true });
