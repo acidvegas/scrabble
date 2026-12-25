@@ -12,7 +12,7 @@ from storage import DB_LOCK, db_connect
 FEAT_MIN_DIFF   = 30   # play feats and their lifetime counters only count against difficulty 30+
 STACKER_DIFF    = 75   # Stacker counts as this difficulty for difficulty conditions
 WINDOW_GAMES    = 50   # Wordsmith/Forge: average over this many straight games
-FINISHED        = ('tiles_out', 'three_passes', 'no_moves', 'turn_limit')
+FINISHED        = ('tiles_out', 'passes', 'no_moves', 'turn_limit')
 LOSS_REASONS    = ('forfeit', 'inactive')
 DEFAULT_STYLE   = 'classic'
 

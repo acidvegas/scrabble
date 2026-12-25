@@ -60,6 +60,21 @@ class TestApp(unittest.TestCase):
 		return resp.get_json(), resp.status_code
 
 
+	def pair(self, max_players: int = 2, **options) -> tuple:
+		'''Create a full room and return (room, one {room_id, player_token} per seat).'''
+
+		server.rooms.clear()
+		first, _ = self.call('/create_room', {'name': 'X', 'max_players': max_players, **options})
+		seats    = [first] + [self.call('/join_room', {'room_id': first['room_id'], 'name': 'Y'})[0] for _ in range(max_players - 1)]
+		return server.rooms[first['room_id']], *[{'room_id': s['room_id'], 'player_token': s['player_token']} for s in seats]
+
+
+	def state(self, seat: dict) -> dict:
+		'''Fetch /state for a seat.'''
+
+		return self.client.get(f'/state?room_id={seat["room_id"]}', headers={'X-Player-Token': seat['player_token']}).get_json()
+
+
 	def test_move_search_budget(self):
 		'''A full move search stops at SEARCH_SECONDS with the moves found so far, and the quick "any move?" check is not cut short.'''
 
@@ -104,8 +119,90 @@ class TestApp(unittest.TestCase):
 			room['game']['racks'][0] = list(word) + ['E'] * (7 - len(word))
 			with mock.patch.object(game, 'record_play_metrics') as metrics:
 				score, _ = game.apply_play(room, 0, [{'row': 7, 'col': 6 + i, 'letter': ch} for i, ch in enumerate(word)])
+				game.record_held_play(room['game'])
 			self.assertGreater(score, 0)
 			self.assertEqual(metrics.called, counted, word)
+
+
+	def test_bluffs_stay_hidden(self):
+		'''In challenge mode neither /state nor public stats show whether the last play was a bluff, and a valid play is recorded once the next player moves on.'''
+
+		room, a, b = self.pair(challenge_mode=True)
+		g = room['game']
+		g['racks'][0] = list('CATQZXJ')
+		with mock.patch.object(game, 'record_play_metrics') as record:
+			self.assertEqual(self.call('/submit', {**a, 'placements': [{'row': 7, 'col': 7 + i, 'letter': l} for i, l in enumerate('CAT')]})[1], 200)
+			self.assertFalse(record.called)
+			self.assertNotIn('bluffs', self.state(b))
+			self.assertEqual(self.call('/pass', b)[1], 200)
+			self.assertEqual(record.call_args.kwargs['words'], ['CAT'])
+			g['racks'][0] = list('QZXJVKW')
+			self.assertEqual(self.call('/submit', {**a, 'placements': [{'row': 8, 'col': 7, 'letter': 'Q'}]})[1], 200)
+			self.assertEqual(self.call('/challenge', b)[0]['result'], 'won')
+			self.assertEqual(record.call_count, 1)
+
+
+	def test_final_play_is_checked(self):
+		'''A challenge mode play that would end the game (last tiles, or the last Speed turn) must use real words.'''
+
+		bluff = {'placements': [{'row': 7, 'col': 7, 'letter': 'Q'}, {'row': 7, 'col': 8, 'letter': 'Z'}]}
+		room, a, _b = self.pair(challenge_mode=True)
+		room['game'].update({'bag': [], 'racks': [['Q', 'Z'], ['A']]})
+		self.assertEqual(self.call('/validate', {**a, **bluff})[0]['status'], 'invalid')
+		self.assertEqual(self.call('/submit', {**a, **bluff}), ({'error': '"QZ" is not a valid word'}, 400))
+		self.assertFalse(room['game']['game_over'])
+		room, a, _b = self.pair(challenge_mode=True, speed=True)
+		room['game'].update({'moves': [4, 5]})
+		room['game']['racks'][0] = list('QZAEIOU')
+		self.assertEqual(self.call('/submit', {**a, **bluff})[1], 400)
+		room['game']['moves'] = [3, 4]
+		self.assertEqual(self.call('/submit', {**a, **bluff})[1], 200)
+
+
+	def test_no_moves_needs_low_bag(self):
+		'''Nobody having a play only ends the game once the bag is too low to swap.'''
+
+		room, a, _b = self.pair()
+		g = room['game']
+		g.update({'first_move': False, 'racks': [['V'] * 7, ['C'] * 7], 'bonus_board': [[''] * 15 for _ in range(15)]})
+		g['board'][0][0] = g['board'][0][1] = 'A'
+		s = self.state(a)
+		self.assertEqual((s['no_moves'], s['game_over']), (True, False))
+		g['bag'] = g['bag'][:6]
+		s = self.state(a)
+		self.assertEqual((s['game_over'], s['final_summary']['reason']), (True, 'no_moves'))
+
+
+	def test_passes_end_after_two_rounds(self):
+		'''The game ends once every player still in it passes twice in a row.'''
+
+		for n in (2, 4):
+			room, *seats = self.pair(max_players=n)
+			for i in range(2 * n):
+				self.assertFalse(room['game']['game_over'], (n, i))
+				self.assertEqual(self.call('/pass', seats[i % n])[1], 200)
+			self.assertEqual(room['game']['final_summary']['reason'], 'passes')
+
+
+	def test_spectator_counts_hide_racks(self):
+		'''A spectator's unseen letters cover the bag and every rack, so they can't be compared with a player's to find the opponent's rack.'''
+
+		room, a, _b = self.pair()
+		w, _  = self.call('/watch_room', {'room_id': a['room_id']})
+		total = {}
+		for letter in room['game']['bag'] + room['game']['racks'][0] + room['game']['racks'][1]:
+			total[letter] = total.get(letter, 0) + 1
+		self.assertEqual(self.state(w)['unseen_letters'], total)
+
+
+	def test_speed_forfeit_resets_timer(self):
+		'''After a forfeit on their turn, the next player gets a full Speed turn.'''
+
+		room, a, _b, _c = self.pair(max_players=3, speed=True)
+		room['game']['turn_deadline'] = time.time() + 2
+		self.call('/forfeit', a)
+		self.assertEqual((room['game']['current'], room['game']['game_over']), (1, False))
+		self.assertGreater(room['game']['turn_deadline'] - time.time(), 55)
 
 
 	def test_room_limit_per_ip(self):
@@ -357,7 +454,7 @@ class TestArcade(unittest.TestCase):
 
 		room = ended('tiles_out', [320, 280])
 		self.assertEqual(self.acts(1)[0], (7001, 'ai_game', f'abcd-{int(room["game"]["ended_at"] * 1000)}', '203.0.113.9', {'result': 'win', 'difficulty': 60, 'style': 'score', 'turns': 9, 'score': 320, 'ai_score': 280}))
-		ended('three_passes', [200, 280])
+		ended('passes', [200, 280])
 		ended('no_moves', [250, 250])
 		ended('forfeit', [400, 100], forfeited=[0])
 		self.assertEqual([a[4]['result'] for a in self.acts(4)[1:]], ['loss', 'draw', 'loss'])

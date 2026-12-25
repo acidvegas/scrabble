@@ -72,6 +72,7 @@ def finalize_game(room, reason, forced_winner=None):
 	game = room['game']
 	if game['game_over']:
 		return
+	record_held_play(game)
 	game['game_over'] = True
 	game['ended_at'] = time.time()
 	max_players = game.get('max_players', 2)
@@ -115,8 +116,8 @@ def finalize_game(room, reason, forced_winner=None):
 	}
 	try:
 		record_game_end(room, reason)
-	except Exception:
-		pass
+	except Exception as e:
+		print(f'record_game_end failed: {e}')
 	try:
 		progress.record_game(room, reason)
 	except Exception as e:
@@ -265,11 +266,11 @@ def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 
 
 def unseen_counts(game, my_slot):
+	"""Letters a player can't see: the bag plus every other rack. Spectators get the bag plus all racks, since the bag alone would let a player who also watches work out the opponent's rack."""
+
 	counts = {}
 	for letter in game['bag']:
 		counts[letter] = counts.get(letter, 0) + 1
-	if my_slot == SPECTATOR_SLOT:
-		return counts
 	max_players = game.get('max_players', 2)
 	for i in range(max_players):
 		if i == my_slot:
@@ -366,8 +367,29 @@ def rack_value(rack):
 	return sum(move_gen.LETTER_VALUES.get(letter, 0) for letter in rack)
 
 
+def play_ends_game(room, slot, tiles_placed):
+	"""True if a play of this many tiles would end the game, leaving nobody a turn to challenge it."""
+	game = room['game']
+	if not game['bag'] and tiles_placed == len(game['racks'][slot]):
+		return True
+	forfeited = set(game.get('forfeited_slots', []) or [])
+	return bool(game.get('speed_mode')) and all(game['moves'][i] + (i == slot) >= game['max_turns'] for i in range(game.get('max_players', 2)) if i not in forfeited)
+
+
+def record_held_play(game):
+	"""Save the stats of the last challenge mode play, held back until it can no longer be challenged because public stats would show whether it was a bluff."""
+	held = game.pop('held_play', None)
+	if not held:
+		return
+	try:
+		record_play_metrics(**held)
+	except Exception as e:
+		print(f'record_play_metrics failed: {e}')
+
+
 def set_last_action(game, slot, action):
 	"""Record a turn that placed no tiles (pass, swap, timeout)."""
+	record_held_play(game)
 	game['last_words'] = []
 	game['last_score'] = 0
 	game['last_player'] = slot
@@ -478,11 +500,11 @@ def apply_play(room, slot, placements):
 	user_ids = room.get('user_ids') or []
 	all_valid = all(check_dictionary(w) for w in word_list)
 	progress.note_play(game, slot, placements, words, score, all_valid)
-	try:
-		if all_valid: # an unchallenged bluff scores in the game but never counts toward records or stats
-			record_play_metrics(word_list, room['names'][slot] or f'P{slot + 1}', score, room.get('_rid'), game.get('mode', 'classic'), user_id=user_ids[slot] if slot < len(user_ids) else None)
-	except Exception:
-		pass
+	record_held_play(game)
+	if all_valid: # an unchallenged bluff scores in the game but never counts toward records or stats
+		game['held_play'] = {'words': word_list, 'player_name': room['names'][slot] or f'P{slot + 1}', 'score': score, 'room_id': room.get('_rid'), 'mode': game.get('mode', 'classic'), 'user_id': user_ids[slot] if slot < len(user_ids) else None}
+	if not challenge_mode:
+		record_held_play(game)
 	end_turn(room, slot)
 	return score, word_list
 
@@ -497,8 +519,8 @@ def end_turn(room, slot):
 				game['scores'][i] -= penalty
 				game['scores'][slot] += penalty
 		finalize_game(room, 'tiles_out')
-	elif game['consecutive_passes'] >= 3:
-		finalize_game(room, 'three_passes')
+	elif game['consecutive_passes'] >= 2 * (game.get('max_players', 2) - len(game.get('forfeited_slots', []) or [])): # everyone still playing passed twice in a row
+		finalize_game(room, 'passes')
 	else:
 		advance_turn(game)
 		if game.get('vs_computer') and game['current'] == get_ai_slot(game):

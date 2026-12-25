@@ -326,7 +326,7 @@ def push_arcade_ai_game(room: dict, reason: str, user_ids: list):
 	'''
 
 	game = room['game']
-	if not arcade.enabled() or not game.get('vs_computer') or game.get('max_players', 2) != 2 or reason not in ('tiles_out', 'three_passes', 'no_moves', 'forfeit'):
+	if not arcade.enabled() or not game.get('vs_computer') or game.get('max_players', 2) != 2 or reason not in ('tiles_out', 'passes', 'no_moves', 'forfeit'):
 		return
 	ai_slot = game['ai_slot']
 	human   = 1 - ai_slot

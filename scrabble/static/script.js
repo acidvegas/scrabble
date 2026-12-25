@@ -2724,7 +2724,7 @@ function showEndGame() {
 	let title = 'Game Over';
 	let winnerLine = '';
 	if (f.winner === null) {
-		title = f.reason === 'three_passes' ? 'Game ended — 3 passes' : 'Draw';
+		title = f.reason === 'passes' ? 'Game ended — everyone passed' : 'Draw';
 		winnerLine = `<div class="endgame-winner">It's a draw</div>`;
 	} else {
 		const winName = f.names[f.winner] || `P${f.winner + 1}`;
@@ -2734,7 +2734,7 @@ function showEndGame() {
 	endgameTitle.textContent = title;
 	const reasonMap = {
 		tiles_out: 'Tiles exhausted',
-		three_passes: '3 passes in a row',
+		passes: 'Everyone passed twice in a row',
 		timeout: '24h inactivity',
 		inactive: '3 missed turns in a row',
 		turn_limit: '5 turns each — final score',
@@ -3030,7 +3030,7 @@ function openBagInspector() {
 		</div>
 	`).join('');
 	const total = Object.values(counts).reduce((a, b) => a + b, 0);
-	bagTotal.textContent = `${total} unseen tile${total === 1 ? '' : 's'} (${state.isSpectator ? 'bag' : "bag + other players' racks"})`;
+	bagTotal.textContent = `${total} unseen tile${total === 1 ? '' : 's'} (${state.isSpectator ? 'bag + all racks' : "bag + other players' racks"})`;
 	bagOverlay.classList.remove('hidden');
 }
 

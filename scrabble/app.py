@@ -19,7 +19,7 @@ import arcade
 import move_gen
 import progress
 from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username
-from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, player_has_moves, rack_value, record_history, set_last_action, touch_room, unseen_counts, highest_active_other
+from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, touch_room, unseen_counts, highest_active_other
 from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, get_hint_tokens, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
 from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 
@@ -622,7 +622,7 @@ def state():
 	no_moves = False
 	if (not is_spectator) and (not game['game_over']) and slot == game['current'] and not game['first_move']:
 		no_moves = not player_has_moves(game, slot)
-		if no_moves:
+		if no_moves and len(game['bag']) < 7: # with 7 or more tiles in the bag, players can still swap
 			max_players_local = game.get('max_players', 2)
 			others_stuck = all(not player_has_moves(game, i) for i in range(max_players_local) if i != slot)
 			if others_stuck:
@@ -645,7 +645,6 @@ def state():
 		'rack': [] if is_spectator else game['racks'][slot],
 		'scores': game['scores'],
 		'moves': game['moves'],
-		'bluffs': game.get('bluffs', [0] * game.get('max_players', 2)),
 		'current': game['current'],
 		'my_slot': None if is_spectator else slot,
 		'is_spectator': is_spectator,
@@ -718,12 +717,12 @@ def validate():
 		return jsonify({'words': [], 'status': status})
 
 	words, _new_blanks, score = placement_words(game, cleaned, horizontal, board_after)
-	challenge_mode = bool(game.get('challenge_mode'))
+	unchecked = bool(game.get('challenge_mode')) and not (slot == game['current'] and play_ends_game(room, slot, len(cleaned)))
 	result = []
 	for w, cell_list in words:
 		result.append({
 			'word': w,
-			'valid': True if challenge_mode else check_dictionary(w),
+			'valid': True if unchecked else check_dictionary(w),
 			'cells': [{'row': r, 'col': c} for r, c, _l, _new in cell_list],
 		})
 	all_valid = bool(result) and all(w['valid'] for w in result)
@@ -785,7 +784,7 @@ def submit():
 	words, _new_blanks, _score = placement_words(game, placements, horizontal, board_after)
 	if not words:
 		return jsonify({'error': 'Must form at least one word of 2+ letters'}), 400
-	if not game.get('challenge_mode'):
+	if not game.get('challenge_mode') or play_ends_game(room, slot, len(placements)): # nobody could challenge a play that ends the game
 		for w, _ in words:
 			if not check_dictionary(w):
 				return jsonify({'error': f'"{w}" is not a valid word'}), 400
@@ -975,6 +974,7 @@ def challenge():
 		game['last_play_undo'] = None
 		result = 'won'
 	else:
+		record_held_play(game)
 		advance_turn(game)
 		game['last_action'] = 'challenge_lost'
 		survived_words = list(game['last_words'])
@@ -1094,7 +1094,8 @@ def forfeit():
 			user_ids[slot] = None
 			room['user_ids'] = user_ids
 		# If it was their turn, advance to next active player
-		if game['current'] == slot:
+		was_current = game['current'] == slot
+		if was_current:
 			advance_turn(game)
 		record_history(room, slot, 'forfeit')
 		if active_before <= 2:
@@ -1103,6 +1104,8 @@ def forfeit():
 				finalize_game(room, 'forfeit', forced_winner=highest_active_other(game, slot))
 			except Exception as e:
 				print(f'forfeit finalize failed: {e}')
+		elif was_current:
+			after_action_speed(room, slot) # the next player gets a full turn
 		touch_room(room)
 		save_room(rid, room)
 		notify_room(rid)
