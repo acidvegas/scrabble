@@ -1732,6 +1732,10 @@ function renderTurnState() {
 	}
 	const hintStar = document.getElementById('hint-star');
 	if (hintStar) hintStar.classList.toggle('hidden', (state.hintTokens || 0) < 1);
+	const chal = document.getElementById('btn-menu-challenge');
+	chal.classList.toggle('hidden', !state.challengeMode);
+	chal.classList.toggle('disabled-soft', !state.canChallenge);
+	chal.title = state.canChallenge ? 'Challenge the last play' : 'Nothing to challenge';
 	const turn = document.getElementById('turn-indicator');
 	const app = document.getElementById('app');
 	const swapBtn = document.getElementById('btn-menu-swap');
@@ -1891,9 +1895,13 @@ document.addEventListener('click', async (e) => {
 	if (r.ok) showDefinitions([await r.json()]);
 });
 
-// The latest moves and the bag, in the space above the board on phones. style.css shows it when there is room and only as many rows as fit.
+// The moves and the bag, in the space above the board on phones. style.css shows it when there is room.
 function renderRecent() {
-	document.getElementById('recent-moves').innerHTML = state.history.slice(-10).reverse().map(h => {
+	const list = document.getElementById('recent-moves');
+	const count = state.history.length;
+	if (list.dataset.count !== String(count)) list.scrollTop = 0; // back to the newest move
+	list.dataset.count = count;
+	list.innerHTML = state.history.slice().reverse().map(h => {
 		const what = h.action === 'play'
 			? `<span class="recent-words">${wordLinks(h.words)}</span>`
 			: `<span class="recent-words history-action">${escapeHtml({ pass: 'passed', swap: 'swapped tiles', forfeit: 'forfeited' }[h.action] || h.action)}</span>`;
@@ -2137,7 +2145,6 @@ function renderHistory() {
 		overlay.classList.remove('hidden');
 	}
 	btn.addEventListener('click', open);
-	document.getElementById('recent-moves').addEventListener('click', (e) => { if (!e.target.closest('.word-link')) open(); });
 	if (closeBtn) closeBtn.addEventListener('click', () => overlay.classList.add('hidden'));
 	overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.classList.add('hidden'); });
 })();
@@ -3534,6 +3541,8 @@ function placePanels() {
 		(WIDE.matches ? sideHead : overlay.querySelector('h2')).after(document.getElementById(bodyId));
 		overlay.classList.add('hidden');
 	}
+	document.querySelector(WIDE.matches ? '.actions' : '#menu-overlay .overlay-box').append(document.getElementById('menu-buttons'));
+	document.getElementById('menu-overlay').classList.add('hidden');
 	state.chatOpen = WIDE.matches;
 	if (WIDE.matches) {
 		renderHistory();
@@ -3543,6 +3552,7 @@ function placePanels() {
 }
 
 WIDE.addEventListener('change', placePanels);
+document.querySelector('.actions').addEventListener('mousedown', (e) => e.preventDefault()); // a clicked button must not take the focus, or Enter would press it again
 placePanels();
 
 const settingsOverlay = document.getElementById('settings-overlay');
@@ -3594,16 +3604,6 @@ const menuOverlay = document.getElementById('menu-overlay');
 const btnMenu = document.getElementById('btn-menu');
 if (btnMenu && menuOverlay) {
 	btnMenu.addEventListener('click', () => {
-		const chal = document.getElementById('btn-menu-challenge');
-		if (chal) {
-			if (state.challengeMode) {
-				chal.classList.remove('hidden');
-				chal.classList.toggle('disabled-soft', !state.canChallenge);
-				chal.title = state.canChallenge ? 'Challenge the last play' : 'Nothing to challenge';
-			} else {
-				chal.classList.add('hidden');
-			}
-		}
 		menuOverlay.classList.remove('hidden');
 	});
 	menuOverlay.addEventListener('click', (e) => {
