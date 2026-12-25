@@ -8,13 +8,15 @@ import time
 import move_gen
 import progress
 import solo as solo_modes
-from boards import TILE_DISTRIBUTION, make_bonus_board
+from boards import BOARD_SIZE, TILE_SETS, make_bonus_board
 from storage import record_game_end, record_play_metrics
 from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 
 
 SPEED_TURN_SECONDS = 60
 SPEED_MAX_TURNS = 5
+TURN_SECONDS = (30, 60, 90, 120) # what a Speed room can pick
+TURN_COUNTS = (5, 10, 20)
 SPEED_MAX_MISSES = 3
 RNG = random.SystemRandom() # tile draws must not be predictable
 MIN_PLAYERS = 2
@@ -23,6 +25,11 @@ MAX_PLAYERS_CAP = 4
 
 def touch_room(room):
 	room['last_activity'] = time.time()
+
+
+def start_clock(game):
+	"""Give the player to move a full Speed turn."""
+	game['turn_deadline'] = time.time() + game.get('turn_seconds', SPEED_TURN_SECONDS)
 
 
 def check_speed_timeout(room):
@@ -54,7 +61,7 @@ def check_speed_timeout(room):
 			finalize_game(room, 'turn_limit')
 			break
 		advance_turn(game)
-		game['turn_deadline'] = time.time() + SPEED_TURN_SECONDS
+		start_clock(game)
 		deadline = game['turn_deadline']
 	return timed_out
 
@@ -72,7 +79,7 @@ def after_action_speed(room, acted_slot):
 		finalize_game(room, 'turn_limit')
 		return
 	if len(filled_slots(room)) >= max_players:
-		game['turn_deadline'] = time.time() + SPEED_TURN_SECONDS
+		start_clock(game)
 
 
 def finalize_game(room, reason, forced_winner=None):
@@ -217,10 +224,10 @@ def pick_color_set(n):
 
 
 def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, transparent_mode=False,
-			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None):
+			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None, size=BOARD_SIZE, turn_seconds=SPEED_TURN_SECONDS, max_turns=SPEED_MAX_TURNS):
 	max_players = 1 if solo else max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, int(max_players or 2)))
 	bag = []
-	for letter, count in TILE_DISTRIBUTION.items():
+	for letter, count in TILE_SETS[size].items():
 		bag.extend([letter] * count)
 	RNG.shuffle(bag)
 	racks = [[bag.pop() for _ in range(7)] for _ in range(max_players)]
@@ -234,11 +241,12 @@ def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 		'max_players': max_players,
 		'turn_deadline': None,
 		'missed_turns': [0] * max_players,
-		'max_turns': SPEED_MAX_TURNS,
-		'bonus_board': make_bonus_board(mode),
-		'board': [['' for _ in range(15)] for _ in range(15)],
-		'blanks': [[False for _ in range(15)] for _ in range(15)],
-		'tile_owners': [[None for _ in range(15)] for _ in range(15)],
+		'turn_seconds': turn_seconds,
+		'max_turns': max_turns,
+		'bonus_board': make_bonus_board(mode, size),
+		'board': [['' for _ in range(size)] for _ in range(size)],
+		'blanks': [[False for _ in range(size)] for _ in range(size)],
+		'tile_owners': [[None for _ in range(size)] for _ in range(size)],
 		'bag': bag,
 		'racks': racks,
 		'scores': [0] * max_players,
@@ -293,7 +301,7 @@ def clean_name(raw):
 
 
 def new_room(mode='classic', speed=False, max_players=2, challenge_mode=False, transparent_mode=False,
-			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None):
+			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None, size=BOARD_SIZE, turn_seconds=SPEED_TURN_SECONDS, max_turns=SPEED_MAX_TURNS):
 	if vs_computer:
 		challenge_mode = False
 		transparent_mode = False
@@ -301,7 +309,7 @@ def new_room(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 	now = time.time()
 	return {
 		'game': new_game(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode, transparent_mode=transparent_mode,
-						 vs_computer=vs_computer, ai_difficulty=ai_difficulty, ai_style=ai_style, solo=solo),
+						 vs_computer=vs_computer, ai_difficulty=ai_difficulty, ai_style=ai_style, solo=solo, size=size, turn_seconds=turn_seconds, max_turns=max_turns),
 		'players': {},
 		'names': [''] * max_players,
 		'user_ids': [None] * max_players,
@@ -332,8 +340,8 @@ def filled_slots(room):
 	return set(room['players'].values()) | set(room['game'].get('forfeited_slots', []) or [])
 
 
-def clean_placements(raw):
-	"""Return validated placements, or None if any entry is malformed."""
+def clean_placements(raw, size):
+	"""Return validated placements on a board this wide, or None if any entry is malformed."""
 	if not isinstance(raw, list) or len(raw) > 7:
 		return None
 	cleaned = []
@@ -344,7 +352,7 @@ def clean_placements(raw):
 			letter = str(p['letter']).upper()
 		except (KeyError, OverflowError, TypeError, ValueError):
 			return None
-		if not (0 <= r < 15 and 0 <= c < 15) or len(letter) != 1 or letter not in move_gen.ALPHA or (r, c) in seen:
+		if not (0 <= r < size and 0 <= c < size) or len(letter) != 1 or letter not in move_gen.ALPHA or (r, c) in seen:
 			return None
 		seen.add((r, c))
 		cleaned.append({'row': r, 'col': c, 'letter': letter, 'blank': bool(p.get('blank', False))})
@@ -442,7 +450,7 @@ def check_placement(game, placements):
 		for p in placements:
 			for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
 				nr, nc = p['row'] + dr, p['col'] + dc
-				if 0 <= nr < 15 and 0 <= nc < 15 and game['board'][nr][nc] != '':
+				if 0 <= nr < len(board_after) and 0 <= nc < len(board_after) and game['board'][nr][nc] != '':
 					return None, horizontal, board_after
 	return 'disconnected', horizontal, board_after
 
@@ -509,7 +517,7 @@ def apply_play(room, slot, placements):
 	progress.note_play(game, slot, placements, words, score, all_valid)
 	record_held_play(game)
 	if all_valid and not game.get('solo'): # an unchallenged bluff scores in the game but never counts toward records or stats
-		game['held_play'] = {'words': word_list, 'player_name': room['names'][slot] or f'P{slot + 1}', 'score': score, 'room_id': room.get('_rid'), 'mode': game.get('mode', 'classic'), 'user_id': user_ids[slot] if slot < len(user_ids) else None}
+		game['held_play'] = {'words': word_list, 'player_name': room['names'][slot] or f'P{slot + 1}', 'score': score, 'room_id': room.get('_rid'), 'mode': game.get('mode', 'classic'), 'user_id': user_ids[slot] if slot < len(user_ids) else None, 'standard': len(game['board']) == BOARD_SIZE}
 	if not challenge_mode:
 		record_held_play(game)
 	end_turn(room, slot)

@@ -44,11 +44,19 @@ Players create a room and share its 4-character code. Words are checked against 
 
 - 2 to 4 players per room, plus spectators *(open `/<room>?watch=true`)*
 - **Classic** mode uses the standard board. **Random** mode shuffles the bonus squares, blocks some cells, and can add extra star squares or zero-value letter squares.
+- Three board sizes. Records and the tile styles for a single game need the normal board, since the others score differently:
+
+| Board  | Squares | Tiles |
+|--------|---------|-------|
+| Quick  | 11x11   | 53    |
+| Normal | 15x15   | 100   |
+| Large  | 21x21   | 200   |
+
 - Optional room rules:
 
 | Rule        | What it does                                                                                           |
 |-------------|--------------------------------------------------------------------------------------------------------|
-| Speed       | 60 seconds per turn, 5 turns each, and 3 missed turns in a row forfeits the game                       |
+| Speed       | 30, 60, 90 or 120 seconds per turn and 5, 10 or 20 turns each. 3 missed turns in a row forfeits        |
 | Challenge   | Any word can be played. The next player can challenge, and invalid plays are taken back                |
 | Transparent | Other players can see the tiles you are placing before you submit                                      |
 | AI          | Play against the computer at difficulty 1-100, or as "Stacker", which goes for the most words per play |
@@ -109,7 +117,7 @@ Everything the server runs lives in `scrabble/`:
 | `app.py`      | Flask app, room state, live updates and all routes                          |
 | `game.py`     | Game rules: new games, placement checks, turns, speed timer, computer turns |
 | `move_gen.py` | Move finder, scoring and word extraction                                    |
-| `boards.py`   | Classic board and the random board generator                                |
+| `boards.py`   | Classic boards, tile sets and the random board generator                    |
 | `progress.py` | XP, levels, tile styles, board themes, titles and badges                    |
 | `solo.py`     | Daily puzzle, score attack and their leaderboards                           |
 | `storage.py`  | SQLite storage for rooms and stats, daily backups                           |

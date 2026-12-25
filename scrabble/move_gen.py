@@ -55,7 +55,8 @@ def _read_existing_word(board, r, c, dr, dc):
 	"""Read a contiguous letter sequence from (r,c) extending in (dr,dc)."""
 	letters = []
 	rr, cc = r, c
-	while 0 <= rr < 15 and 0 <= cc < 15 and board[rr][cc]:
+	size = len(board)
+	while 0 <= rr < size and 0 <= cc < size and board[rr][cc]:
 		letters.append(board[rr][cc])
 		rr += dr
 		cc += dc
@@ -72,14 +73,15 @@ def _compute_cross_checks(board, dictionary_set, horizontal):
 	direction map to (full_alphabet, 0).
 	"""
 	cross = {}
+	size = len(board)
 	if horizontal:
 		cross_dr, cross_dc = -1, 0
 		other_dr, other_dc = 1, 0
 	else:
 		cross_dr, cross_dc = 0, -1
 		other_dr, other_dc = 0, 1
-	for r in range(15):
-		for c in range(15):
+	for r in range(size):
+		for c in range(size):
 			if board[r][c]:
 				continue
 			top = _read_existing_word(board, r + cross_dr, c + cross_dc, cross_dr, cross_dc)
@@ -108,23 +110,24 @@ def _find_anchors(board, bonus_board, first_move):
 	only the star squares qualify (there are no existing tiles yet).
 	"""
 	star_cells = []
+	size = len(board)
 	if bonus_board:
-		for r in range(15):
+		for r in range(size):
 			row = bonus_board[r]
-			for c in range(15):
+			for c in range(size):
 				if row[c] == 'ST' and not board[r][c]:
 					star_cells.append((r, c))
 	if first_move:
-		return star_cells if star_cells else [(7, 7)]
+		return star_cells if star_cells else [(size // 2, size // 2)]
 	seen = set()
 	anchors = []
-	for r in range(15):
-		for c in range(15):
+	for r in range(size):
+		for c in range(size):
 			if board[r][c]:
 				continue
 			for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
 				nr, nc = r + dr, c + dc
-				if 0 <= nr < 15 and 0 <= nc < 15 and board[nr][nc]:
+				if 0 <= nr < size and 0 <= nc < size and board[nr][nc]:
 					anchors.append((r, c))
 					seen.add((r, c))
 					break
@@ -138,8 +141,9 @@ def _max_left_empty(board, anchor_r, anchor_c, horizontal, anchors_set):
 	"""How far left/up we can extend from the anchor without hitting another anchor or tile."""
 	dr, dc = (0, -1) if horizontal else (-1, 0)
 	count = 0
+	size = len(board)
 	r, c = anchor_r + dr, anchor_c + dc
-	while 0 <= r < 15 and 0 <= c < 15 and not board[r][c] and (r, c) not in anchors_set:
+	while 0 <= r < size and 0 <= c < size and not board[r][c] and (r, c) not in anchors_set:
 		count += 1
 		r += dr
 		c += dc
@@ -184,6 +188,7 @@ def extract_words(board_after, placements, horizontal):
 	Returns list of (word_string, [(r,c,letter,is_new), ...])."""
 	placement_set = {(p[0], p[1]) for p in placements}
 	out = []
+	last = len(board_after) - 1
 
 	if horizontal:
 		r = placements[0][0]
@@ -193,7 +198,7 @@ def extract_words(board_after, placements, horizontal):
 		while cc > 0 and board_after[r][cc - 1]:
 			cc -= 1
 		end = c_max
-		while end < 14 and board_after[r][end + 1]:
+		while end < last and board_after[r][end + 1]:
 			end += 1
 		cells = []
 		word = []
@@ -209,7 +214,7 @@ def extract_words(board_after, placements, horizontal):
 			while rr > 0 and board_after[rr - 1][c2]:
 				rr -= 1
 			end_r = r2
-			while end_r < 14 and board_after[end_r + 1][c2]:
+			while end_r < last and board_after[end_r + 1][c2]:
 				end_r += 1
 			if end_r > rr:
 				cells2 = []
@@ -227,7 +232,7 @@ def extract_words(board_after, placements, horizontal):
 		while rr > 0 and board_after[rr - 1][c]:
 			rr -= 1
 		end = r_max
-		while end < 14 and board_after[end + 1][c]:
+		while end < last and board_after[end + 1][c]:
 			end += 1
 		cells = []
 		word = []
@@ -243,7 +248,7 @@ def extract_words(board_after, placements, horizontal):
 			while cc > 0 and board_after[r2][cc - 1]:
 				cc -= 1
 			end_c = c2
-			while end_c < 14 and board_after[r2][end_c + 1]:
+			while end_c < last and board_after[r2][end_c + 1]:
 				end_c += 1
 			if end_c > cc:
 				cells2 = []
@@ -261,6 +266,7 @@ def _gen_for_direction(board, rack, bonus_board, blanks_board, trie, dictionary_
 	"""Generate moves in one direction (horizontal=True or vertical=False)."""
 	anchors = _find_anchors(board, bonus_board, first_move)
 	anchors_set = set(anchors)
+	size = len(board)
 	cross = _compute_cross_checks(board, dictionary_set, horizontal)
 	if horizontal:
 		step_dr, step_dc = 0, 1
@@ -274,10 +280,10 @@ def _gen_for_direction(board, rack, bonus_board, blanks_board, trie, dictionary_
 			return
 		# If there's an existing tile immediately before the anchor, the prefix is fixed.
 		pr, pc = anchor_r + back_dr, anchor_c + back_dc
-		if 0 <= pr < 15 and 0 <= pc < 15 and board[pr][pc]:
+		if 0 <= pr < size and 0 <= pc < size and board[pr][pc]:
 			# Walk back to find start of existing prefix
 			sr, sc = pr, pc
-			while 0 <= sr + back_dr < 15 and 0 <= sc + back_dc < 15 and board[sr + back_dr][sc + back_dc]:
+			while 0 <= sr + back_dr < size and 0 <= sc + back_dc < size and board[sr + back_dr][sc + back_dc]:
 				sr += back_dr
 				sc += back_dc
 			# Walk the trie through the existing prefix
@@ -322,7 +328,7 @@ def _left_part(start_r, start_c, anchor_r, anchor_c, node, rack, placements, lim
 		return
 	# Place a letter from the rack to the left of start
 	new_r, new_c = start_r + back_dr, start_c + back_dc
-	if not (0 <= new_r < 15 and 0 <= new_c < 15):
+	if not (0 <= new_r < len(board) and 0 <= new_c < len(board)):
 		return
 	if board[new_r][new_c]:
 		return
@@ -366,7 +372,7 @@ def _extend_right(anchor_r, anchor_c, cur_r, cur_c, node, rack, placements,
 		return
 	if time.monotonic() > results.deadline:
 		raise _OutOfTime
-	on_board = 0 <= cur_r < 15 and 0 <= cur_c < 15
+	on_board = 0 <= cur_r < len(board) and 0 <= cur_c < len(board)
 	if not on_board or not board[cur_r][cur_c]:
 		# Record if word ends here
 		if node.is_word and placements:

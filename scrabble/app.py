@@ -19,7 +19,8 @@ import move_gen
 import progress
 import solo
 from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username, name_taken
-from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, touch_room, unseen_counts, highest_active_other
+from boards import BOARD_SIZE, CLASSIC_BOARDS
+from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, TURN_COUNTS, TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, start_clock, touch_room, unseen_counts, highest_active_other
 from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, delete_user, get_hint_tokens, hash_token, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
 from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 
@@ -487,6 +488,12 @@ def note_seat_ip(room: dict, slot: int):
 	room.setdefault('seat_ips', [None] * room.get('max_players', 2))[slot] = request.remote_addr
 
 
+def pick(data: dict, key: str, choices, default: int) -> int:
+	'''One of the numbers a room option allows, or its default.'''
+
+	return next((choice for choice in choices if choice == data.get(key)), default)
+
+
 def room_limits():
 	'''Drop stale rooms, then return an error response when the server or this IP has no space for another one.'''
 
@@ -549,7 +556,8 @@ def create_room():
 	max_players = max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, max_players))
 	rid, token = open_room(new_room(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode,
 						   transparent_mode=transparent_mode, vs_computer=vs_computer, ai_difficulty=ai_difficulty,
-						   ai_style=ai_style), user_id, name)
+						   ai_style=ai_style, size=pick(data, 'size', CLASSIC_BOARDS, BOARD_SIZE), turn_seconds=pick(data, 'turn_seconds', TURN_SECONDS, SPEED_TURN_SECONDS),
+						   max_turns=pick(data, 'max_turns', TURN_COUNTS, SPEED_MAX_TURNS)), user_id, name)
 	if vs_computer:
 		ai_slot = get_ai_slot(rooms[rid]['game'])
 		rooms[rid]['players'][AI_TOKEN] = ai_slot
@@ -559,7 +567,7 @@ def create_room():
 		if max_players == 2:
 			rooms[rid]['game']['started_at'] = time.time()
 			if speed:
-				rooms[rid]['game']['turn_deadline'] = time.time() + SPEED_TURN_SECONDS
+				start_clock(rooms[rid]['game'])
 	touch_room(rooms[rid])
 	save_room(rid, rooms[rid])
 	notify_room(rid)
@@ -617,7 +625,7 @@ def join_room():
 	if room['game']['started_at'] is None:
 		room['game']['started_at'] = time.time()
 	if room['game'].get('speed_mode') and not room['game'].get('turn_deadline') and len(filled_slots(room)) >= max_players:
-		room['game']['turn_deadline'] = time.time() + SPEED_TURN_SECONDS
+		start_clock(room['game'])
 	touch_room(room)
 	save_room(room.get('_rid'), room)
 	notify_room(room.get('_rid'))
@@ -691,7 +699,7 @@ def share_pending():
 			c = int(p.get('col'))
 		except (AttributeError, OverflowError, TypeError, ValueError):
 			continue
-		if not (0 <= r < 15 and 0 <= c < 15) or (r, c) in seen:
+		if not (0 <= r < len(game['board']) and 0 <= c < len(game['board'])) or (r, c) in seen:
 			continue
 		letter = str(p.get('letter') or '').upper()[:1]
 		if not letter or not letter.isalpha():
@@ -822,6 +830,7 @@ def state():
 		'pending_views': game.get('pending_views', {}),
 		'can_challenge': not is_spectator and bool(game.get('challenge_mode')) and game.get('last_play_undo') is not None and slot == game['current'] and game['last_play_undo']['player'] != slot and not game['game_over'],
 		'turn_deadline': game.get('turn_deadline'),
+		'turn_seconds': game.get('turn_seconds', SPEED_TURN_SECONDS),
 		'max_turns': game.get('max_turns', SPEED_MAX_TURNS),
 		'missed_turns': game.get('missed_turns', [0, 0]),
 		'rematch': room.get('rematch', [False, False]),
@@ -864,7 +873,7 @@ def validate():
 	if not placements:
 		return jsonify({'words': []})
 
-	cleaned = clean_placements(placements)
+	cleaned = clean_placements(placements, len(game['board']))
 	if cleaned is None:
 		return jsonify({'words': [], 'status': 'invalid'}), 400
 
@@ -917,7 +926,7 @@ def submit():
 	if not placements:
 		return jsonify({'error': 'No tiles placed'}), 400
 
-	placements = clean_placements(placements)
+	placements = clean_placements(placements, len(game['board']))
 	if placements is None:
 		return jsonify({'error': 'Invalid tile placement'}), 400
 
@@ -1199,10 +1208,11 @@ def rematch():
 		ai_style = room.get('ai_style', 'score')
 		room['game'] = new_game(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode,
 								 transparent_mode=transparent_mode, vs_computer=vs_computer, ai_difficulty=ai_difficulty,
-								 ai_style=ai_style, solo=room.get('solo'))
+								 ai_style=ai_style, solo=room.get('solo'), size=len(game['board']), turn_seconds=game.get('turn_seconds', SPEED_TURN_SECONDS),
+								 max_turns=game.get('max_turns', SPEED_MAX_TURNS))
 		room['game']['started_at'] = time.time()
 		if speed:
-			room['game']['turn_deadline'] = time.time() + SPEED_TURN_SECONDS
+			start_clock(room['game'])
 		room['rematch'] = [False] * max_players
 		room.pop('quit_user_ids', None)
 	touch_room(room)

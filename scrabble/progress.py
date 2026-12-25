@@ -6,6 +6,7 @@
 import json
 import time
 
+from boards import BOARD_SIZE
 from storage import DB_LOCK, db_connect, hash_token
 
 
@@ -44,12 +45,13 @@ def game_xp(g: dict) -> int:
 
 	mult = 1.5 if g['stacker'] else 0.1 + 1.9 * (g['raw_diff'] - 1) / 99
 	xp = (10 + max(0, g['score']) / 10) * mult * (2 if g['won'] else 1)
-	xp += 25 * g['bingos'] + 10 * g['plays50'] + (5 if g['speed'] else 0) + (5 if g['random'] else 0)
+	xp += 25 * g['bingos'] + 10 * g['plays50'] + (5 if g['sprint'] else 0) + (5 if g['random'] else 0)
 	return int(round(xp))
 
 
 # Each style: (id, name, family, tier, unlock text, condition(c, g), progress(c) -> (current, target) or None)
-# Styles for low scores or few turns need a full-length game, because a Speed game is only 5 turns.
+# Styles for low scores or few turns need a full-length game, because a Speed game can be only 5 turns.
+# Styles for Speed wins need a sprint: 5 turns of 60 seconds or less. Styles for what happened in one game need the 15x15 board.
 # c holds the player's lifetime counters after this game (plus 'level' and 'count'), g this game's summary.
 def _count(key, n):
 	return (lambda c, g: c.get(key, 0) >= n), (lambda c: (c.get(key, 0), n))
@@ -91,16 +93,16 @@ STYLES = [
 	_s('prismatic-brilliant', 'Prismatic Brilliant', 4,  'legendary', '15-win streak (diff 70+)',                                _count('streak70', 15)),
 	_s('black-diamond',       'Black Diamond',       4,  'legendary', 'Win 25 games vs diff 90+',                                _count('wins90', 25)),
 	_s('fire-diamond',        'Fire Diamond',        4,  'legendary', '3-win streak vs diff 100',                                _count('streak100', 3)),
-	_s('neon-pink',           'Neon Pink',           5,  'uncommon',  'Win a Speed game (diff 30+)',                             _win(30, speed=1)),
+	_s('neon-pink',           'Neon Pink',           5,  'uncommon',  'Win a Speed game (diff 30+)',                             _win(30, sprint=1)),
 	_s('neon-green',          'Neon Green',          5,  'rare',      'Win 15 Speed games (diff 50+)',                           _count('speed_wins50', 15)),
-	_s('neon-blue',           'Neon Blue',           5,  'rare',      'Win a Speed game vs diff 80+',                            _win(80, speed=1)),
-	_s('synthwave',           'Synthwave',           5,  'epic',      'Score 250+ in a Speed game and win (diff 60+)',           ((lambda c, g: g['won'] and g['speed'] and g['diff'] >= 60 and g['score'] >= 250), None)),
+	_s('neon-blue',           'Neon Blue',           5,  'rare',      'Win a Speed game vs diff 80+',                            _win(80, sprint=1)),
+	_s('synthwave',           'Synthwave',           5,  'epic',      'Score 250+ in a Speed game and win (diff 60+)',           ((lambda c, g: g['won'] and g['sprint'] and g['diff'] >= 60 and g['score'] >= 250), None)),
 	_s('laser',               'Laser',               5,  'legendary', '5 Speed wins in a row (diff 80+)',                        _count('speed_streak80', 5)),
 	_s('pixel',               'Pixel',               6,  'common',    'Win a Random-mode game (diff 30+)',                       _win(30, random=1)),
 	_s('crt',                 'CRT',                 6,  'uncommon',  'Win 15 Random games (diff 50+)',                          _count('random_wins50', 15)),
 	_s('amber-term',          'Amber Term',          6,  'rare',      'Win a Random game vs diff 80+',                           _win(80, random=1)),
 	_s('handheld',            'Handheld',            6,  'epic',      '100+ point play in Random mode',                          _feat(lambda g: g['random'] and g['max_play'] >= 100)),
-	_s('arcade',              'Arcade',              6,  'legendary', 'Win Random + Speed vs diff 90+',                          _win(90, random=1, speed=1)),
+	_s('arcade',              'Arcade',              6,  'legendary', 'Win Random + Speed vs diff 90+',                          _win(90, random=1, sprint=1)),
 	_s('seafoam',             'Seafoam',             7,  'common',    '5,000 lifetime points',                                   _count('lifetime', 5000)),
 	_s('coral',               'Coral',               7,  'uncommon',  '25,000 lifetime points',                                  _count('lifetime', 25000)),
 	_s('deep-sea',            'Deep Sea',            7,  'rare',      '75,000 lifetime points',                                  _count('lifetime', 75000)),
@@ -150,7 +152,7 @@ STYLES = [
 	_s('circuit',             'Circuit',             15, 'uncommon',  'Beat Stacker',                                            _win(0, stacker=1)),
 	_s('carbon',              'Carbon',              15, 'rare',      'Beat Stacker 15 times',                                   _count('stacker_wins', 15)),
 	_s('hologram',            'Hologram',            15, 'epic',      '5 wins in a row vs Stacker',                              _count('stacker_streak', 5)),
-	_s('matrix',              'Matrix',              15, 'legendary', 'Beat Stacker in Random + Speed',                          _win(0, stacker=1, random=1, speed=1)),
+	_s('matrix',              'Matrix',              15, 'legendary', 'Beat Stacker in Random + Speed',                          _win(0, stacker=1, random=1, sprint=1)),
 	_s('pop-art',             'Pop Art',             16, 'uncommon',  'Win after trailing by 50+ (diff 50+)',                    ((lambda c, g: g['won'] and g['diff'] >= 50 and g['max_deficit'] >= 50), None)),
 	_s('watercolor',          'Watercolor',          16, 'rare',      'Win by under 10 points (diff 50+)',                       ((lambda c, g: g['won'] and g['diff'] >= 50 and g['margin'] < 10), None)),
 	_s('art-deco',            'Art Deco',            16, 'rare',      'Win after trailing by 100+ (diff 50+)',                   ((lambda c, g: g['won'] and g['diff'] >= 50 and g['max_deficit'] >= 100), None)),
@@ -357,7 +359,7 @@ def _summary(game: dict, human: int, ai: int, reason: str, won: bool) -> dict:
 	score, ai_score = game['scores'][human], game['scores'][ai]
 	return {
 		'won': won, 'raw_diff': raw_diff, 'stacker': stacker, 'diff': STACKER_DIFF if stacker else raw_diff,
-		'speed': bool(game.get('speed_mode')), 'random': game.get('mode') == 'random',
+		'speed': bool(game.get('speed_mode')), 'sprint': bool(game.get('speed_mode')) and game.get('turn_seconds', 60) <= 60 and game['max_turns'] <= 5, 'standard': len(game['board']) == BOARD_SIZE, 'random': game.get('mode') == 'random',
 		'score': score, 'ai_score': ai_score, 'margin': score - ai_score,
 		'plays': t.get('plays', 0), 'bingos': t.get('bingos', 0), 'plays50': t.get('plays50', 0),
 		'max_play': t.get('max_play', 0), 'min_play': t.get('min_play') or 0, 'ai_max_play': track(game, ai).get('max_play', 0),
@@ -397,6 +399,8 @@ def _unlock(conn, uid: int, xp: int, c: dict, g: dict) -> list:
 	c['level'] = level_for(xp)
 	have = set(c.get('unlocked', [DEFAULT_STYLE])) | {DEFAULT_STYLE}
 	unlocked = []
+	if not g['standard']:
+		g.update({'won': False, 'diff': 0}) # only the lifetime counters can unlock something
 	changed = True
 	while changed: # a new unlock can complete Prism or Infinity
 		changed = False
@@ -526,20 +530,20 @@ def _record_ai_game(room: dict, reason: str) -> dict:
 					for th in (50, 60, 70, 100):
 						if d >= th:
 							c[f'streak{th}'] = c.get(f'streak{th}', 0) + 1
-					if g['speed'] and d >= 50:
+					if g['sprint'] and d >= 50:
 						c['speed_wins50'] = c.get('speed_wins50', 0) + 1
-					if g['speed'] and d >= 80:
+					if g['sprint'] and d >= 80:
 						c['speed_streak80'] = c.get('speed_streak80', 0) + 1
 					if g['random'] and d >= 50:
 						c['random_wins50'] = c.get('random_wins50', 0) + 1
 					if g['stacker']:
 						c['stacker_wins'] = c.get('stacker_wins', 0) + 1
 						c['stacker_streak'] = c.get('stacker_streak', 0) + 1
-					if d >= 60 and g['ai_score'] < 300 and not g['speed']:
+					if g['standard'] and d >= 60 and g['ai_score'] < 300 and not g['speed']:
 						c['under300_wins60'] = c.get('under300_wins60', 0) + 1
-					if d >= 50 and g['max_deficit'] >= 50:
+					if g['standard'] and d >= 50 and g['max_deficit'] >= 50:
 						c['trail50_wins'] = c.get('trail50_wins', 0) + 1
-					if d >= 60 and g['margin'] < 10:
+					if g['standard'] and d >= 60 and g['margin'] < 10:
 						c['close_wins60'] = c.get('close_wins60', 0) + 1
 					if d >= 70 and not g['hints']:
 						c['nohint_wins70'] = c.get('nohint_wins70', 0) + 1
@@ -547,7 +551,7 @@ def _record_ai_game(room: dict, reason: str) -> dict:
 						_bump_days(c, today, yesterday, 'w70_last_day', 'w70_streak', 'best_w70_streak')
 				if d >= FEAT_MIN_DIFF:
 					_count_feats(conn, uid, c, g)
-				if d >= 60:
+				if d >= 60 and g['standard']:
 					c['window'] = (c.get('window', []) + [[max(0, g['score']), g['plays']]])[-WINDOW_GAMES:]
 				unlocked = _unlock(conn, uid, xp, c, g)
 			_save(conn, uid, xp, style, c)

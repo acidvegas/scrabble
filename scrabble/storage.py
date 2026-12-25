@@ -9,6 +9,7 @@ import threading
 import time
 
 import arcade
+from boards import BOARD_SIZE
 
 
 DATA_DIR = os.environ.get('SCRABBLE_DATA_DIR', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data'))
@@ -225,7 +226,7 @@ def delete_user(user_id: int):
 			c.commit()
 
 
-def record_play_metrics(words, player_name, score, room_id, mode='classic', user_id=None):
+def record_play_metrics(words, player_name, score, room_id, mode='classic', user_id=None, standard=True):
 	# `words` should already be filtered to dictionary-valid words by the caller.
 	if not words:
 		return
@@ -241,6 +242,8 @@ def record_play_metrics(words, player_name, score, room_id, mode='classic', user
 				c.execute('INSERT INTO word_counts_v2(word, mode, count) VALUES(?, ?, 1) ON CONFLICT(word, mode) DO UPDATE SET count = count + 1', (wu, mode))
 				c.execute('INSERT INTO user_word_counts(user_id, word, count) VALUES(?, ?, 1) ON CONFLICT(user_id, word) DO UPDATE SET count = count + 1', (user_id, wu))
 			c.commit()
+	if not standard: # other board sizes score differently, so they can't set records
+		return
 	top_key = f'top_play_{mode}'
 	top_play = meta_get(top_key)
 	if top_play is None or score > top_play.get('score', 0):
@@ -348,11 +351,11 @@ def _record_user_game_end(user_id, result):
 def push_arcade_ai_game(room: dict, reason: str, user_ids: list):
 	'''Report a finished game between one signed in player and the computer to acid-arcade-db in a background thread, for casino chip rewards. Does nothing in standalone mode.
 
-	Only 2-seat rooms count, so no other seat can feed the player points. Games the reaper ended after a day idle are unfinished and not reported, and a forfeit counts only as the player's own loss.
+	Only 2-seat rooms on the standard board count, so no other seat can feed the player points. Games the reaper ended after a day idle are unfinished and not reported, and a forfeit counts only as the player's own loss.
 	'''
 
 	game = room['game']
-	if not arcade.enabled() or not game.get('vs_computer') or game.get('max_players', 2) != 2 or reason not in ('tiles_out', 'passes', 'no_moves', 'forfeit'):
+	if not arcade.enabled() or not game.get('vs_computer') or game.get('max_players', 2) != 2 or len(game['board']) != BOARD_SIZE or reason not in ('tiles_out', 'passes', 'no_moves', 'forfeit'):
 		return
 	ai_slot = game['ai_slot']
 	human   = 1 - ai_slot
@@ -427,7 +430,7 @@ def record_game_end(room, reason):
 		others = [(room['names'][i] or f'P{i + 1}', game['scores'][i], user_ids[i] if i < len(user_ids) else None) for i in range(max_players) if i != slot]
 		top_other = max(others, key=lambda x: x[1]) if others else (None, 0, None)
 		top_game = meta_get(top_key)
-		if top_game is None or s > top_game.get('score', 0):
+		if len(game['board']) == BOARD_SIZE and (top_game is None or s > top_game.get('score', 0)):
 			meta_set(top_key, {
 				'player': name,
 				'user_id': uid,

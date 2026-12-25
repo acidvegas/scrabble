@@ -319,7 +319,8 @@ function mergeRack(prev, serverLetters) {
 let drag = null;
 let panSession = null;
 let lastZoomTapAt = 0;
-const ZOOM_SCALE = 15 / 9;
+let boardSize = 15;
+const zoomScale = () => boardSize / 9; // zoomed in, 9 squares fit across
 const zoomState = { active: false, tx: 0, ty: 0 };
 const pinchPointers = new Map();
 let pinchActive = false;
@@ -342,7 +343,7 @@ function announce(text) {
 	setTimeout(() => { srLive.textContent = text; }, 50);
 }
 
-const COL_NAMES = 'ABCDEFGHIJKLMNO';
+const COL_NAMES = 'ABCDEFGHIJKLMNOPQRSTU';
 const BONUS_NAMES = { TW: 'triple word', DW: 'double word', TL: 'triple letter', DL: 'double letter', ST: 'center star', XX: 'blocked' };
 
 function cellLabel(r, c, cell, pending, oppPending) {
@@ -364,7 +365,7 @@ function cellLabel(r, c, cell, pending, oppPending) {
 
 function pickBubbleCorner(cellsList, isOccupied) {
 	if (!cellsList || cellsList.length === 0) return null;
-	let minR = 15, maxR = -1, minC = 15, maxC = -1;
+	let minR = boardSize, maxR = -1, minC = boardSize, maxC = -1;
 	for (const c of cellsList) {
 		if (c.row < minR) minR = c.row;
 		if (c.row > maxR) maxR = c.row;
@@ -388,8 +389,8 @@ function pickBubbleCorner(cellsList, isOccupied) {
 			if (isOccupied(cell.row + dr, cell.col)) s += 3;
 			if (isOccupied(cell.row + dr, cell.col + dc)) s += 1;
 			if (isOccupied(cell.row, cell.col + dc)) s += 0.5;
-			if (cell.row + dr < 0 || cell.row + dr >= 15) s += 5;
-			if (cell.col + dc < 0 || cell.col + dc >= 15) s += 2;
+			if (cell.row + dr < 0 || cell.row + dr >= boardSize) s += 5;
+			if (cell.col + dc < 0 || cell.col + dc >= boardSize) s += 2;
 			if (!isBoundingCorner) s += 0.4;
 			s += pos.pref * 0.01;
 			if (s < bestScore) {
@@ -403,8 +404,9 @@ function pickBubbleCorner(cellsList, isOccupied) {
 
 function buildBoard() {
 	boardEl.innerHTML = '';
-	for (let r = 0; r < 15; r++) {
-		for (let c = 0; c < 15; c++) {
+	boardEl.style.setProperty('--size', boardSize);
+	for (let r = 0; r < boardSize; r++) {
+		for (let c = 0; c < boardSize; c++) {
 			const cell = document.createElement('div');
 			cell.className = 'cell';
 			cell.dataset.r = r;
@@ -434,9 +436,9 @@ function renderBoard() {
 			}
 		}
 	}
-	for (let r = 0; r < 15; r++) {
-		for (let c = 0; c < 15; c++) {
-			const cell = cells[r * 15 + c];
+	for (let r = 0; r < boardSize; r++) {
+		for (let c = 0; c < boardSize; c++) {
+			const cell = cells[r * boardSize + c];
 			const bonus = state.bonus[r] ? state.bonus[r][c] : '';
 			const key = `${r},${c}`;
 			const pending = pendingMap[key];
@@ -475,7 +477,7 @@ function renderBoard() {
 	const lastPlaySet = new Set();
 	if (state.hintCells && state.hintCells.length > 0) {
 		for (const h of state.hintCells) {
-			const cell = cells[h.row * 15 + h.col];
+			const cell = cells[h.row * boardSize + h.col];
 			if (cell && !cell.classList.contains('has-tile')) cell.classList.add('hint-cell');
 		}
 	}
@@ -485,50 +487,50 @@ function renderBoard() {
 			lastPlaySet.add(`${lp.row},${lp.col}`);
 		}
 		for (const lp of state.lastPlacements) {
-			const cell = cells[lp.row * 15 + lp.col];
+			const cell = cells[lp.row * boardSize + lp.col];
 			if (cell && cell.classList.contains('has-tile')) cell.classList.add('last-play');
 		}
 		for (const lp of state.lastPlacements) {
-			const cell = cells[lp.row * 15 + lp.col];
+			const cell = cells[lp.row * boardSize + lp.col];
 			if (!cell) continue;
 			if (lastPlaySet.has(`${lp.row},${lp.col + 1}`)) cell.classList.add('lp-connect-right');
 			if (lastPlaySet.has(`${lp.row},${lp.col - 1}`)) cell.classList.add('lp-connect-left');
 			if (lastPlaySet.has(`${lp.row + 1},${lp.col}`)) cell.classList.add('lp-connect-down');
 			if (lastPlaySet.has(`${lp.row - 1},${lp.col}`)) cell.classList.add('lp-connect-up');
-			const upNeighbor = lp.row > 0 ? cells[(lp.row - 1) * 15 + lp.col] : null;
+			const upNeighbor = lp.row > 0 ? cells[(lp.row - 1) * boardSize + lp.col] : null;
 			if (upNeighbor && !lastPlaySet.has(`${lp.row - 1},${lp.col}`)) upNeighbor.classList.add('lp-neighbor-down');
-			const leftNeighbor = lp.col > 0 ? cells[lp.row * 15 + lp.col - 1] : null;
+			const leftNeighbor = lp.col > 0 ? cells[lp.row * boardSize + lp.col - 1] : null;
 			if (leftNeighbor && !lastPlaySet.has(`${lp.row},${lp.col - 1}`)) leftNeighbor.classList.add('lp-neighbor-right');
 		}
 	}
 
-	for (let r = 0; r < 15; r++) {
-		for (let c = 0; c < 15; c++) {
-			const cell = cells[r * 15 + c];
+	for (let r = 0; r < boardSize; r++) {
+		for (let c = 0; c < boardSize; c++) {
+			const cell = cells[r * boardSize + c];
 			if (!cell.classList.contains('has-tile')) continue;
-			if (c < 14) {
-				const right = cells[r * 15 + c + 1];
+			if (c < boardSize - 1) {
+				const right = cells[r * boardSize + c + 1];
 				if (right && right.classList.contains('has-tile')) cell.classList.add('connect-right');
 			}
 			if (c > 0) {
-				const left = cells[r * 15 + c - 1];
+				const left = cells[r * boardSize + c - 1];
 				if (left && left.classList.contains('has-tile')) cell.classList.add('connect-left');
 			}
-			if (r < 14) {
-				const down = cells[(r + 1) * 15 + c];
+			if (r < boardSize - 1) {
+				const down = cells[(r + 1) * boardSize + c];
 				if (down && down.classList.contains('has-tile')) cell.classList.add('connect-down');
 			}
 			if (r > 0) {
-				const up = cells[(r - 1) * 15 + c];
+				const up = cells[(r - 1) * boardSize + c];
 				if (up && up.classList.contains('has-tile')) cell.classList.add('connect-up');
 			}
 		}
 	}
 
-	for (let r = 0; r < 15; r++) {
-		for (let c = 0; c < 15; c++) {
+	for (let r = 0; r < boardSize; r++) {
+		for (let c = 0; c < boardSize; c++) {
 			const key = `${r},${c}`;
-			cells[r * 15 + c].setAttribute('aria-label', cellLabel(r, c, cells[r * 15 + c], pendingMap[key], oppPendingMap[key]));
+			cells[r * boardSize + c].setAttribute('aria-label', cellLabel(r, c, cells[r * boardSize + c], pendingMap[key], oppPendingMap[key]));
 		}
 	}
 
@@ -549,7 +551,7 @@ function renderBoard() {
 				}
 			}
 		}
-		let minR = 15, maxR = -1, minC = 15, maxC = -1;
+		let minR = boardSize, maxR = -1, minC = boardSize, maxC = -1;
 		for (const key of cellSet) {
 			const [r, c] = key.split(',').map(Number);
 			if (r < minR) minR = r;
@@ -558,7 +560,7 @@ function renderBoard() {
 			if (c > maxC) maxC = c;
 		}
 		const isOccupied = (r, c) => {
-			if (r < 0 || c < 0 || r >= 15 || c >= 15) return false;
+			if (r < 0 || c < 0 || r >= boardSize || c >= boardSize) return false;
 			if (state.board[r] && state.board[r][c]) return true;
 			if (state.pending.some(p => p.row === r && p.col === c)) return true;
 			return false;
@@ -570,7 +572,7 @@ function renderBoard() {
 		if (!bestCorner) {
 			const firstKey = cellSet.values().next().value;
 			const [fr, fc] = firstKey.split(',').map(Number);
-			bestCorner = { row: fr, col: fc, isBottomSide: maxR >= 13, isRightSide: (count > 0 && (sumCol / count) >= 7.5) };
+			bestCorner = { row: fr, col: fc, isBottomSide: maxR >= boardSize - 2, isRightSide: (count > 0 && (sumCol / count) >= boardSize / 2) };
 		}
 		const isRightSide = bestCorner.isRightSide;
 		const isBottomSide = bestCorner.isBottomSide;
@@ -590,7 +592,7 @@ function renderBoard() {
 			};
 			for (const key of cellSet) {
 				const [r, c] = key.split(',').map(Number);
-				const cell = cells[r * 15 + c];
+				const cell = cells[r * boardSize + c];
 				if (!cell) continue;
 				const left = cell.offsetLeft;
 				const top = cell.offsetTop;
@@ -619,7 +621,7 @@ function renderBoard() {
 			}
 		}
 		if (anchor && state.preview.status !== 'disconnected') {
-			const cell = cells[anchor.row * 15 + anchor.col];
+			const cell = cells[anchor.row * boardSize + anchor.col];
 			if (cell) {
 				cell.classList.add('has-bubble');
 				const bubble = document.createElement('span');
@@ -644,7 +646,7 @@ function renderBoard() {
 	);
 	if (showLastBubble) {
 		const isOccupied = (r, c) => {
-			if (r < 0 || c < 0 || r >= 15 || c >= 15) return false;
+			if (r < 0 || c < 0 || r >= boardSize || c >= boardSize) return false;
 			if (state.board[r] && state.board[r][c]) return true;
 			return false;
 		};
@@ -653,7 +655,7 @@ function renderBoard() {
 			const first = state.lastPlacements[0];
 			bestCorner = { row: first.row, col: first.col, isBottomSide: false, isRightSide: false };
 		}
-		const cell = cells[bestCorner.row * 15 + bestCorner.col];
+		const cell = cells[bestCorner.row * boardSize + bestCorner.col];
 		if (cell) {
 			cell.classList.add('has-bubble');
 			const bubble = document.createElement('span');
@@ -667,7 +669,7 @@ function renderBoard() {
 	}
 
 	if (cursor) {
-		const cell = cells[cursor.r * 15 + cursor.c];
+		const cell = cells[cursor.r * boardSize + cursor.c];
 		cell.classList.add('kb-cursor');
 		cell.classList.toggle('kb-down', cursor.down);
 	}
@@ -822,7 +824,7 @@ function findValidCellNear(p) {
 	if (directCell && isCellValidTarget(directCell)) return directCell;
 
 	const boardRect = boardEl.getBoundingClientRect();
-	const N = (state.bonus && state.bonus.length) || 15;
+	const N = boardSize;
 	const cellW = boardRect.width / N;
 	const cellH = boardRect.height / N;
 	if (cellW <= 0 || cellH <= 0) return null;
@@ -975,7 +977,7 @@ function getViewportSize() {
 
 function applyZoom() {
 	if (zoomState.active) {
-		boardEl.style.transform = `translate(${zoomState.tx}px, ${zoomState.ty}px) scale(${ZOOM_SCALE})`;
+		boardEl.style.transform = `translate(${zoomState.tx}px, ${zoomState.ty}px) scale(${zoomScale()})`;
 	} else {
 		boardEl.style.transform = '';
 	}
@@ -984,7 +986,7 @@ function applyZoom() {
 function clampPan() {
 	const V = getViewportSize();
 	const B = boardEl.offsetWidth || V;
-	const min = V - B * ZOOM_SCALE;
+	const min = V - B * zoomScale();
 	if (zoomState.tx > 0) zoomState.tx = 0;
 	if (zoomState.tx < min) zoomState.tx = min;
 	if (zoomState.ty > 0) zoomState.ty = 0;
@@ -995,11 +997,11 @@ function panToCell(r, c) {
 	if (!zoomState.active) return;
 	const V = getViewportSize();
 	const B = boardEl.offsetWidth || V;
-	const cellSize = B / 15;
+	const cellSize = B / boardSize;
 	const cx = cellSize * (c + 0.5);
 	const cy = cellSize * (r + 0.5);
-	zoomState.tx = V / 2 - cx * ZOOM_SCALE;
-	zoomState.ty = V / 2 - cy * ZOOM_SCALE;
+	zoomState.tx = V / 2 - cx * zoomScale();
+	zoomState.ty = V / 2 - cy * zoomScale();
 	clampPan();
 	applyZoom();
 }
@@ -1009,7 +1011,7 @@ function zoomIn(focusR, focusC) {
 	if (focusR != null && focusC != null) {
 		panToCell(focusR, focusC);
 	} else {
-		panToCell(7, 7);
+		panToCell(Math.floor(boardSize / 2), Math.floor(boardSize / 2));
 	}
 }
 
@@ -1313,7 +1315,7 @@ function setCursor(next) {
 
 // First square from r, c onward that can take a tile, or null at the edge or a blocked square
 function freeSquare(r, c, down) {
-	while (r < 15 && c < 15 && state.bonus[r][c] !== 'XX') {
+	while (r < boardSize && c < boardSize && state.bonus[r][c] !== 'XX') {
 		if (!state.board[r][c] && !state.pending.some(p => p.row === r && p.col === c)) return { r, c, down };
 		if (down) r += 1;
 		else c += 1;
@@ -1351,10 +1353,10 @@ function pendingChanged() {
 function moveCursor(key) {
 	const down = key === 'ArrowUp' || key === 'ArrowDown';
 	const step = key === 'ArrowUp' || key === 'ArrowLeft' ? -1 : 1;
-	if (!cursor) setCursor({ r: 7, c: 7, down });
+	if (!cursor) setCursor({ r: Math.floor(boardSize / 2), c: Math.floor(boardSize / 2), down });
 	else if (cursor.down !== down) setCursor({ ...cursor, down });
-	else if (down) setCursor({ ...cursor, r: Math.max(0, Math.min(14, cursor.r + step)) });
-	else setCursor({ ...cursor, c: Math.max(0, Math.min(14, cursor.c + step)) });
+	else if (down) setCursor({ ...cursor, r: Math.max(0, Math.min(boardSize - 1, cursor.r + step)) });
+	else setCursor({ ...cursor, c: Math.max(0, Math.min(boardSize - 1, cursor.c + step)) });
 }
 
 document.addEventListener('keydown', (e) => {
@@ -1413,6 +1415,12 @@ async function loadState(preservePending) {
 	state.board = s.board;
 	state.blanks = s.blanks;
 	state.bonus = s.bonus;
+	if (s.bonus.length !== boardSize) {
+		boardSize = s.bonus.length;
+		cursor = null;
+		zoomOut();
+		buildBoard();
+	}
 	state.rack = mergeRack(state.rack, s.rack);
 	state.scores = s.scores;
 	// Clear hint highlight when the turn moves away from me
@@ -1448,6 +1456,7 @@ async function loadState(preservePending) {
 	state.pendingViews = s.pending_views || {};
 	state.turnDeadline = s.turn_deadline || null;
 	state.maxTurns = s.max_turns || 5;
+	state.turnSeconds = s.turn_seconds || 60;
 	state.missedTurns = s.missed_turns || [0, 0];
 	state.rematch = s.rematch || [false, false];
 	state.unseenLetters = s.unseen_letters || {};
@@ -1654,12 +1663,13 @@ function renderModeInfo() {
 	const chips = [];
 	const modeName = (state.mode || 'classic').toUpperCase();
 	chips.push(state.solo ? `<span class="mode-chip mode-chip-solo">${SOLO[state.solo].title}</span>` : `<span class="mode-chip mode-chip-base">${modeName}</span>`);
+	if (boardSize !== 15) chips.push(`<span class="mode-chip mode-chip-base">${boardSize}×${boardSize}</span>`);
 	if (state.vsComputer) {
 		const label = state.aiStyle === 'stacker' ? 'VS STACKER' : `VS CPU · DIFF ${state.aiDifficulty}`;
 		chips.push(`<span class="mode-chip mode-chip-ai">${label}</span>`);
 	}
 	if (state.challengeMode) chips.push(`<span class="mode-chip mode-chip-challenge">CHALLENGE</span>`);
-	if (state.speedMode) chips.push(`<span class="mode-chip mode-chip-speed">SPEED</span>`);
+	if (state.speedMode) chips.push(`<span class="mode-chip mode-chip-speed">SPEED ${state.turnSeconds}s</span>`);
 	if (state.transparentMode) chips.push(`<span class="mode-chip mode-chip-transparent">TRANSPARENT</span>`);
 	if (state.speedMode) {
 		const maxT = state.maxTurns || 5;
@@ -2246,13 +2256,30 @@ function requireLandingName() {
 	return name;
 }
 
-let selectedMaxPlayers = 2;
+const roomOptions = { max_players: 2, size: 15, turn_seconds: 60, max_turns: 5 };
+const speedCheckbox = document.getElementById('speed-checkbox');
+
+// Say what a non-standard choice gives up
+function renderOptionNote() {
+	const notes = [];
+	if (roomOptions.size !== 15) notes.push('Records and tile styles for a single game need the Normal board');
+	if (speedCheckbox.checked && (roomOptions.turn_seconds > 60 || roomOptions.max_turns > 5)) notes.push('Tile styles for Speed wins need 5 turns of 60 seconds or less');
+	const note = document.getElementById('option-note');
+	note.textContent = notes.join('. ');
+	note.classList.toggle('hidden', notes.length === 0);
+}
+
 document.querySelectorAll('.players-opt').forEach(btn => {
 	btn.addEventListener('click', () => {
-		document.querySelectorAll('.players-opt').forEach(b => b.classList.remove('selected'));
+		btn.parentElement.querySelectorAll('.players-opt').forEach(b => b.classList.remove('selected'));
 		btn.classList.add('selected');
-		selectedMaxPlayers = parseInt(btn.dataset.players, 10) || 2;
+		roomOptions[btn.parentElement.dataset.option] = parseInt(btn.dataset.value, 10);
+		renderOptionNote();
 	});
+});
+speedCheckbox.addEventListener('change', () => {
+	document.getElementById('speed-options').classList.toggle('hidden', !speedCheckbox.checked);
+	renderOptionNote();
 });
 
 // acid-arcade-db profile picture next to an account name (empty for guests and standalone mode)
@@ -2732,8 +2759,8 @@ document.getElementById('btn-create-room').addEventListener('click', async () =>
 	const stackerOn = !!(document.getElementById('stacker-checkbox') && document.getElementById('stacker-checkbox').checked);
 	const aiDifficulty = parseInt(document.getElementById('difficulty-slider').value, 10) || 50;
 	const body = vsComputer
-		? { name, mode: selectedMode, speed, challenge_mode: false, transparent_mode: false, max_players: selectedMaxPlayers, vs_computer: true, ai_difficulty: stackerOn ? 100 : aiDifficulty, ai_style: stackerOn ? 'stacker' : 'score' }
-		: { name, mode: selectedMode, speed, challenge_mode: challengeMode, transparent_mode: transparentMode, max_players: selectedMaxPlayers };
+		? { ...roomOptions, name, mode: selectedMode, speed, challenge_mode: false, transparent_mode: false, vs_computer: true, ai_difficulty: stackerOn ? 100 : aiDifficulty, ai_style: stackerOn ? 'stacker' : 'score' }
+		: { ...roomOptions, name, mode: selectedMode, speed, challenge_mode: challengeMode, transparent_mode: transparentMode };
 	if (state.authToken) body.auth_token = state.authToken;
 	const r = await fetch('/create_room', {
 		method: 'POST',
@@ -3050,7 +3077,7 @@ function showEndGame() {
 		no_moves: state.solo ? 'No words left to make' : 'Nobody can make a word',
 		timeout: '24h inactivity',
 		inactive: '3 missed turns in a row',
-		turn_limit: '5 turns each — final score',
+		turn_limit: `${state.maxTurns} turns each — final score`,
 		forfeit: 'Forfeit',
 	};
 	const reasonText = reasonMap[f.reason] || f.reason;

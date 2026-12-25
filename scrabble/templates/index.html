@@ -138,14 +138,38 @@
 						<span class="speed-text">AI</span>
 					</label>
 				</div>
-				<div class="players-picker" id="players-picker">
-					<span class="mode-label">Players</span>
-					<div class="players-options">
-						<button class="players-opt selected" data-players="2" aria-label="2 players">2</button>
-						<button class="players-opt" data-players="3" aria-label="3 players">3</button>
-						<button class="players-opt" data-players="4" aria-label="4 players">4</button>
+				<div class="players-picker hidden" id="speed-options">
+					<span class="mode-label">Seconds per turn</span>
+					<div class="players-options" data-option="turn_seconds">
+						<button class="players-opt" data-value="30" aria-label="30 seconds per turn">30</button>
+						<button class="players-opt selected" data-value="60" aria-label="60 seconds per turn">60</button>
+						<button class="players-opt" data-value="90" aria-label="90 seconds per turn">90</button>
+						<button class="players-opt" data-value="120" aria-label="120 seconds per turn">120</button>
+					</div>
+					<span class="mode-label">Turns each</span>
+					<div class="players-options" data-option="max_turns">
+						<button class="players-opt selected" data-value="5" aria-label="5 turns each">5</button>
+						<button class="players-opt" data-value="10" aria-label="10 turns each">10</button>
+						<button class="players-opt" data-value="20" aria-label="20 turns each">20</button>
 					</div>
 				</div>
+				<div class="players-picker">
+					<span class="mode-label">Board</span>
+					<div class="players-options" data-option="size">
+						<button class="players-opt" data-value="11" aria-label="Quick board, 11 by 11">Quick</button>
+						<button class="players-opt selected" data-value="15" aria-label="Normal board, 15 by 15">Normal</button>
+						<button class="players-opt" data-value="21" aria-label="Large board, 21 by 21">Large</button>
+					</div>
+				</div>
+				<div class="players-picker" id="players-picker">
+					<span class="mode-label">Players</span>
+					<div class="players-options" data-option="max_players">
+						<button class="players-opt selected" data-value="2" aria-label="2 players">2</button>
+						<button class="players-opt" data-value="3" aria-label="3 players">3</button>
+						<button class="players-opt" data-value="4" aria-label="4 players">4</button>
+					</div>
+				</div>
+				<p class="option-note hidden" id="option-note"></p>
 				<div class="difficulty-picker hidden" id="difficulty-picker">
 					<span class="mode-label">Difficulty <span id="difficulty-value">50</span></span>
 					<input type="range" id="difficulty-slider" aria-label="AI difficulty" min="1" max="100" value="50">

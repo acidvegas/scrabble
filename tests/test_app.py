@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import app as server
 import arcade
 import auth
+import boards
 import game
 import move_gen
 import progress
@@ -219,6 +220,49 @@ class TestApp(unittest.TestCase):
 		self.call('/forfeit', a)
 		self.assertEqual((room['game']['current'], room['game']['game_over']), (1, False))
 		self.assertGreater(room['game']['turn_deadline'] - time.time(), 55)
+
+
+	def test_board_sizes(self):
+		'''Each size has a symmetric classic board, its own tile set and connected random boards, plays reach its edge, and a rematch keeps the size.'''
+
+		for size, tiles in ((11, 53), (15, 100), (21, 200)):
+			board = boards.make_bonus_board('classic', size)
+			self.assertEqual((len(board), board[size // 2][size // 2], sum(boards.TILE_SETS[size].values())), (size, 'ST', tiles))
+			self.assertTrue(board == board[::-1] == [list(col) for col in zip(*board)])
+			for _ in range(50):
+				made = boards.make_bonus_board('random', size)
+				self.assertEqual({len(row) for row in made}, {size})
+				self.assertEqual(len(boards.find_components({(r, c) for r in range(size) for c in range(size) if made[r][c] != 'XX'})), 1)
+			room, a, b = self.pair(size=size)
+			g = room['game']
+			self.assertEqual(len(g['bag']), tiles - 14)
+			g['first_move'] = False
+			g['board'][size - 1][size - 3] = 'C'
+			g['racks'][0] = list('ATQZXJV')
+			self.assertEqual(self.call('/submit', {**a, 'placements': [{'row': size - 1, 'col': size, 'letter': 'A'}]})[1], 400)
+			self.assertEqual(self.call('/submit', {**a, 'placements': [{'row': size - 1, 'col': size - 2 + i, 'letter': ch} for i, ch in enumerate('AT')]})[0]['words'], ['CAT'])
+			game.finalize_game(room, 'passes')
+			for seat in (a, b):
+				self.call('/rematch', seat)
+			self.assertEqual((len(room['game']['board']), room['game']['game_over']), (size, False))
+		self.assertEqual([len(self.pair(size=bad)[0]['game']['board']) for bad in (11.0, 16, '21', [11], None)], [11, 15, 15, 15, 15])
+
+
+	def test_speed_options(self):
+		'''A Speed room uses the clock and the number of turns it was made with, and falls back to 60 seconds and 5 turns.'''
+
+		room, a, b = self.pair(speed=True, turn_seconds=120, max_turns=10)
+		self.assertAlmostEqual(room['game']['turn_deadline'] - time.time(), 120, delta=2)
+		self.call('/pass', a)
+		self.assertAlmostEqual(room['game']['turn_deadline'] - time.time(), 120, delta=2)
+		room['game'].update({'moves': [9, 9], 'consecutive_passes': 0})
+		self.call('/pass', b)
+		self.assertFalse(room['game']['game_over'])
+		room['game']['consecutive_passes'] = 0
+		self.call('/pass', a)
+		self.assertEqual(room['game']['final_summary']['reason'], 'turn_limit')
+		view = self.state(self.pair(speed=True, turn_seconds=1, max_turns=999)[1])
+		self.assertEqual((view['turn_seconds'], view['max_turns']), (60, 5))
 
 
 	def test_room_limit_per_ip(self):
@@ -840,9 +884,9 @@ class TestProgress(unittest.TestCase):
 
 		self.assertEqual((progress.level_for(0), progress.level_for(302), progress.level_for(303)), (1, 1, 2))
 		self.assertEqual(progress.level_for(progress.xp_for(100)), 100)
-		base = {'stacker': False, 'raw_diff': 100, 'score': 400, 'won': True, 'bingos': 1, 'plays50': 2, 'speed': True, 'random': False}
+		base = {'stacker': False, 'raw_diff': 100, 'score': 400, 'won': True, 'bingos': 1, 'plays50': 2, 'sprint': True, 'random': False}
 		self.assertEqual(progress.game_xp(base), round(50 * 2.0 * 2 + 25 + 20 + 5))
-		self.assertEqual(progress.game_xp({**base, 'raw_diff': 1, 'won': False, 'bingos': 0, 'plays50': 0, 'speed': False}), 5)
+		self.assertEqual(progress.game_xp({**base, 'raw_diff': 1, 'won': False, 'bingos': 0, 'plays50': 0, 'sprint': False}), 5)
 
 
 	def test_unlocks_and_streaks(self):
@@ -879,6 +923,20 @@ class TestProgress(unittest.TestCase):
 		self.assertTrue({'neon-pink', 'neon-blue'} <= got)
 		self.assertEqual(got & easy, set())
 		self.assertTrue(easy <= set(self.ended(9104, 'tiles_out', [150, 140], difficulty=80, plays=[play])['game']['progress']['0']['unlocked']))
+
+
+	def test_other_rules_skip_styles(self):
+		'''Other board sizes count toward the lifetime counters but unlock no style for a single game, and a slower or longer Speed game does not count as one.'''
+
+		play = ([{'row': 7, 'col': 7 + i, 'letter': ch} for i, ch in enumerate('CAT')], [('CAT', [(7, 7 + i, ch, True) for i, ch in enumerate('CAT')])], 125)
+		got  = set(self.ended(9105, 'tiles_out', [700, 200], difficulty=80, plays=[play], size=21)['game']['progress']['0']['unlocked'])
+		self.assertEqual(got & {'marble', 'granite', 'storm', 'black-hole', 'lava'}, set())
+		self.assertTrue({'mint', 'cardboard'} <= got)
+		for options in ({'turn_seconds': 120}, {'max_turns': 20}):
+			self.assertNotIn('neon-pink', self.ended(9106, 'turn_limit', [150, 140], difficulty=80, plays=[play], speed=True, **options)['game']['progress']['0']['unlocked'])
+		with mock.patch.object(storage, 'meta_set') as record:
+			storage.record_play_metrics(['CAT'], 'X', 999, 'r', user_id=9105, standard=False)
+			self.assertFalse(record.called)
 
 
 	def test_style_routes(self):
