@@ -2176,6 +2176,8 @@ window.addEventListener('resize', queueOutlineReflow);
 window.addEventListener('orientationchange', queueOutlineReflow);
 
 const landingOverlay = document.getElementById('landing-overlay');
+const setupOverlay = document.getElementById('setup-overlay');
+const setupError = document.getElementById('setup-error');
 const joinOverlay = document.getElementById('join-overlay');
 const nameOverlay = document.getElementById('name-overlay');
 const joinInput = document.getElementById('join-room-input');
@@ -2188,6 +2190,7 @@ const nameError = document.getElementById('name-error');
 function showLanding() {
 	cursor = null;
 	landingOverlay.classList.remove('hidden');
+	setupOverlay.classList.add('hidden');
 	joinOverlay.classList.add('hidden');
 	nameOverlay.classList.add('hidden');
 	landingError.textContent = '';
@@ -2262,6 +2265,7 @@ async function refreshOnlineCount() {
 function hideAllRoomOverlays() {
 	if (landingOnlineTimer) { clearInterval(landingOnlineTimer); landingOnlineTimer = null; }
 	landingOverlay.classList.add('hidden');
+	setupOverlay.classList.add('hidden');
 	joinOverlay.classList.add('hidden');
 	nameOverlay.classList.add('hidden');
 }
@@ -2779,6 +2783,18 @@ document.getElementById('btn-create-room').addEventListener('click', async () =>
 		if (createBtn) createBtn.textContent = 'Create Room';
 		return;
 	}
+	landingOverlay.classList.add('hidden');
+	setupOverlay.classList.remove('hidden');
+	setupError.textContent = '';
+});
+
+document.getElementById('btn-setup-back').addEventListener('click', () => {
+	setupOverlay.classList.add('hidden');
+	landingOverlay.classList.remove('hidden');
+});
+
+document.getElementById('btn-setup-create').addEventListener('click', async () => {
+	const name = state.playerName;
 	const speed = document.getElementById('speed-checkbox').checked;
 	const challengeMode = document.getElementById('challenge-checkbox').checked;
 	const transparentMode = document.getElementById('transparent-checkbox').checked;
@@ -2796,8 +2812,8 @@ document.getElementById('btn-create-room').addEventListener('click', async () =>
 	});
 	const data = await r.json();
 	if (!r.ok) {
-		landingError.textContent = data.error || 'Could not create room';
-		announce(landingError.textContent);
+		setupError.textContent = data.error || 'Could not create room';
+		announce(setupError.textContent);
 		return;
 	}
 	await enterRoom(data);

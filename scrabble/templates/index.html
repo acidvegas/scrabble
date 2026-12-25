@@ -112,6 +112,23 @@
 				</div>
 			</div>
 			<input type="text" id="landing-name-input" aria-label="Your name" maxlength="9" autocomplete="off" spellcheck="false" placeholder="PLAYER">
+			<div class="landing-actions">
+				<div id="landing-error" class="join-error"></div>
+				<button class="btn btn-ready" id="btn-create-room">Create Room</button>
+				<button class="btn btn-ready landing-join" id="btn-show-join">Join Room</button>
+				<button class="btn btn-ready solo-daily" data-solo="daily">Daily Puzzle</button>
+				<button class="btn btn-ready solo-attack" data-solo="attack">Score Attack</button>
+				<button class="btn btn-ready landing-scores" id="btn-show-leaderboard">Leaderboard</button>
+				<div id="active-rooms" class="active-rooms hidden"></div>
+				<div id="landing-online" class="landing-online">…</div>
+				<div id="full-room-popup" class="full-room-popup hidden"></div>
+			</div>
+		</div>
+	</div>
+
+	<div id="setup-overlay" class="overlay hidden">
+		<div class="overlay-box landing-box setup-box">
+			<h2>Create Room</h2>
 			<div class="mode-picker">
 				<div class="option-row">
 					<span class="mode-label">Mode</span>
@@ -182,16 +199,10 @@
 				</div>
 				<p class="option-note hidden" id="option-note"></p>
 			</div>
-			<div class="landing-actions">
-				<div id="landing-error" class="join-error"></div>
-				<button class="btn btn-ready" id="btn-create-room">Create Room</button>
-				<button class="btn btn-ready landing-join" id="btn-show-join">Join Room</button>
-				<button class="btn btn-ready solo-daily" data-solo="daily">Daily Puzzle</button>
-				<button class="btn btn-ready solo-attack" data-solo="attack">Score Attack</button>
-				<button class="btn btn-ready landing-scores" id="btn-show-leaderboard">Leaderboard</button>
-				<div id="active-rooms" class="active-rooms hidden"></div>
-				<div id="landing-online" class="landing-online">…</div>
-				<div id="full-room-popup" class="full-room-popup hidden"></div>
+			<div id="setup-error" class="join-error"></div>
+			<div class="setup-buttons">
+				<button class="btn btn-cancel" id="btn-setup-back">Back</button>
+				<button class="btn btn-ready" id="btn-setup-create">Create Room</button>
 			</div>
 		</div>
 	</div>
