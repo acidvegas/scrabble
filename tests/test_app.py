@@ -60,6 +60,12 @@ class TestApp(unittest.TestCase):
 		return resp.get_json(), resp.status_code
 
 
+	def tearDown(self):
+		'''Drop the rooms, so open ones don't count against the per IP limit in later tests.'''
+
+		server.rooms.clear()
+
+
 	def pair(self, max_players: int = 2, **options) -> tuple:
 		'''Create a full room and return (room, one {room_id, player_token} per seat).'''
 
@@ -109,6 +115,15 @@ class TestApp(unittest.TestCase):
 		self.assertEqual(self.call('/share_pending', {'room_id': rid, 'player_token': a['player_token'], 'placements': [{'row': 7, 'col': c % 15, 'letter': 'A'} for c in range(50)] + ['junk']})[1], 200)
 		self.assertEqual(len(room['game']['pending_views']['0']), 7)
 		self.assertEqual(self.client.post('/chat', data='x' * 70_000, content_type='application/json').status_code, 413)
+
+
+	def test_bad_requests(self):
+		'''Malformed bodies get a 400 instead of failing.'''
+
+		room, a, _b = self.pair()
+		for path, body in (('/join_room', [1]), ('/swap', [1]), ('/join_room', {'room_id': 5}), ('/chat', {**a, 'player_token': ['x']}), ('/chat', {**a, 'text': 5}), ('/auth/login', {'username': 5, 'password': 'x'}), ('/auth/login', {'username': '\ud800', 'password': 'x'}), ('/submit', {**a, 'placements': [{'row': float('inf'), 'col': 0, 'letter': 'A'}]})):
+			self.assertEqual(self.call(path, body)[1], 400, (path, body))
+		self.assertEqual(self.call('/create_room', {'name': 'X', 'max_players': float('inf')})[0]['max_players'], 2)
 
 
 	def test_bluffs_skip_records(self):
@@ -551,6 +566,22 @@ class TestArcade(unittest.TestCase):
 		self.assertEqual((self.pushed(1004)[2]['Wins'], self.pushed(1004)[2]['Losses']), (1, 0))
 
 
+	def test_account_lookup_outside_lock(self):
+		'''A slow account lookup holds up only the request that made it, never the rooms of other players.'''
+
+		free = []
+		def session(_token):
+			t = threading.Thread(target=lambda: free.append(server.ROOMS_LOCK.acquire(timeout=1) and (server.ROOMS_LOCK.release() or True)))
+			t.start()
+			t.join()
+		with mock.patch.object(arcade, 'session', side_effect=session):
+			self.call('/create_room', {'name': 'X'}, 'tok-a')
+			self.call('/join_room', {'room_id': 'zzzz', 'name': 'X'}, 'tok-a')
+			self.call('/auth/active_rooms', auth_token='tok-a')
+			self.call('/auth/style', {'style': 'mint'}, 'tok-a')
+		self.assertEqual(free, [True] * 4)
+
+
 	def test_game_end_push_and_sync(self):
 		'''Mirror rows appear on first use, game end pushes stats, and renames and deletes are applied.'''
 
@@ -573,11 +604,16 @@ class TestArcade(unittest.TestCase):
 		self.assertEqual((self.user_row(1001)['username'], self.user_row(1002)['username']), ('annie', 'arcadeann'))
 		top = self.call('/leaderboard')[0]['classic']['top_play']
 		self.assertEqual((top['player'], top['user_id']), ('arcadeann', 1002))
+		with storage.db_connect() as c:
+			c.execute("INSERT OR REPLACE INTO user_progress VALUES(1002, 500, 'classic', '{}')")
+			c.execute("INSERT INTO user_ai_words VALUES(1002, 'QI')")
+			c.commit()
 		with mock.patch.object(arcade, 'changes', return_value={'now': 60.0, 'changed': [], 'deleted': [1002]}):
 			auth.arcade_sync(50.0)
 		self.assertIsNone(self.user_row(1002))
 		with storage.db_connect() as c:
-			self.assertIsNone(c.execute('SELECT * FROM user_stats WHERE user_id=1002').fetchone())
+			for table in ('user_stats', 'user_progress', 'user_ai_words'):
+				self.assertIsNone(c.execute(f'SELECT * FROM {table} WHERE user_id=1002').fetchone(), table)
 		top = self.call('/leaderboard')[0]['classic']['top_play']
 		self.assertEqual((top['player'], top['user_id']), ('arcadebob', None))
 

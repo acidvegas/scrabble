@@ -6,12 +6,11 @@ import functools
 import json
 import os
 import queue
-import random
 import secrets
 import sqlite3
 import threading
 import time
-from flask import Flask, Response, render_template, request, jsonify, send_from_directory
+from flask import Flask, Response, g, render_template, request, jsonify, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -19,7 +18,7 @@ import arcade
 import move_gen
 import progress
 from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username
-from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, touch_room, unseen_counts, highest_active_other
+from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, touch_room, unseen_counts, highest_active_other
 from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, get_hint_tokens, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
 from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 
@@ -39,6 +38,7 @@ CHAT_MAX = 100
 CHAT_TEXT_MAX = 100
 CHAT_RATE_WINDOW = 1.0
 CHAT_RATE_MAX = 2
+TEXT_FIELDS = ('auth_token', 'captcha_id', 'password', 'player_token', 'room_id', 'text', 'username')
 MAX_SPECTATORS = 50 # watchers kept per room, the oldest is dropped past this
 MAX_SPECTATORS_PER_IP = 10 # watchers one IP keeps per room, its oldest is dropped past this
 
@@ -212,6 +212,15 @@ def rooms_locked(fn):
 	return wrapper
 
 
+def user_first(fn):
+	"""Look up the signed in player into g.user_id before the route takes ROOMS_LOCK, so a slow acid-arcade-db only delays this request and not every room."""
+	@functools.wraps(fn)
+	def wrapper(*args, **kwargs):
+		g.user_id = get_request_user_id()
+		return fn(*args, **kwargs)
+	return wrapper
+
+
 @app.route('/events')
 def events():
 	with ROOMS_LOCK:
@@ -275,7 +284,7 @@ ROOM_ID_LEN = 4
 
 def make_room_id():
 	while True:
-		rid = ''.join(random.choices(ROOM_ID_CHARS, k=ROOM_ID_LEN))
+		rid = ''.join(secrets.choice(ROOM_ID_CHARS) for _ in range(ROOM_ID_LEN))
 		if rid not in rooms:
 			return rid
 
@@ -389,6 +398,21 @@ def room_exists(rid):
 	})
 
 
+@app.before_request
+def check_body():
+	"""Refuse JSON bodies the routes can't read: not an object, or a text field that is not valid text."""
+
+	data = request.get_json(silent=True)
+	if data is None:
+		return None
+	if not isinstance(data, dict):
+		return jsonify({'error': 'Invalid request'}), 400
+	for key in TEXT_FIELDS:
+		value = data.get(key) or ''
+		if not isinstance(value, str) or any('\ud800' <= ch <= '\udfff' for ch in value):
+			return jsonify({'error': f'Invalid {key}'}), 400
+
+
 @app.after_request
 def no_cache(response):
 	if request.path == '/' or request.path.startswith('/static/'):
@@ -408,6 +432,7 @@ def seat_profile(room: dict, slot: int, user_id: int):
 
 
 @app.route('/create_room', methods=['POST'])
+@user_first
 @rooms_locked
 def create_room():
 	reap_old_rooms()
@@ -417,7 +442,7 @@ def create_room():
 	if sum(1 for r in rooms.values() if r.get('creator_ip') == ip and not r['game']['game_over']) >= MAX_ROOMS_PER_IP:
 		return jsonify({'error': f'you already have {MAX_ROOMS_PER_IP} open rooms, finish or leave one first'}), 429
 	data = request.get_json(silent=True) or {}
-	user_id = get_request_user_id()
+	user_id = g.user_id
 	name = clean_name(data.get('name')) or 'P1'
 	mode = data.get('mode')
 	if mode not in ('classic', 'random'):
@@ -428,7 +453,7 @@ def create_room():
 	vs_computer = bool(data.get('vs_computer', False))
 	try:
 		ai_difficulty = int(data.get('ai_difficulty') or 50)
-	except (TypeError, ValueError):
+	except (OverflowError, TypeError, ValueError):
 		ai_difficulty = 50
 	ai_difficulty = max(1, min(100, ai_difficulty))
 	ai_style = data.get('ai_style') if data.get('ai_style') in ('score', 'stacker') else 'score'
@@ -436,7 +461,7 @@ def create_room():
 		ai_difficulty = 100  # Stacker is always max difficulty
 	try:
 		max_players = int(data.get('max_players') or 2)
-	except (TypeError, ValueError):
+	except (OverflowError, TypeError, ValueError):
 		max_players = 2
 	max_players = max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, max_players))
 	rid = make_room_id()
@@ -471,6 +496,7 @@ def create_room():
 
 
 @app.route('/join_room', methods=['POST'])
+@user_first
 @rooms_locked
 def join_room():
 	data = request.get_json(silent=True) or {}
@@ -480,7 +506,7 @@ def join_room():
 		return jsonify({'error': 'Room not found'}), 404
 	room = rooms[rid]
 	max_players = room['game'].get('max_players', 2)
-	user_id = get_request_user_id()
+	user_id = g.user_id
 	# If this signed-in user is already a member of the room from another device,
 	# reissue a fresh token pointing to their existing slot instead of a new slot.
 	if user_id is not None:
@@ -540,11 +566,11 @@ def share_pending():
 		try:
 			r = int(p.get('row'))
 			c = int(p.get('col'))
-		except (AttributeError, TypeError, ValueError):
+		except (AttributeError, OverflowError, TypeError, ValueError):
 			continue
 		if not (0 <= r < 15 and 0 <= c < 15) or (r, c) in seen:
 			continue
-		letter = (p.get('letter') or '').upper()[:1]
+		letter = str(p.get('letter') or '').upper()[:1]
 		if not letter or not letter.isalpha():
 			continue
 		seen.add((r, c))
@@ -906,7 +932,7 @@ def swap():
 	for _ in tiles:
 		new_rack.append(game['bag'].pop())
 	game['bag'].extend(tiles)
-	random.shuffle(game['bag'])
+	RNG.shuffle(game['bag'])
 	game['racks'][game['current']] = new_rack
 	acted = game['current']
 	progress.note_action(game, acted, 'swaps')
@@ -954,7 +980,7 @@ def challenge():
 			if letter in rack:
 				rack.remove(letter)
 			game['bag'].append(letter)
-		random.shuffle(game['bag'])
+		RNG.shuffle(game['bag'])
 		for p in undo['placed']:
 			rack.append(p['rack_letter'])
 		game['scores'][played_by] -= undo['score_delta']
@@ -1077,7 +1103,7 @@ def forfeit():
 		rack = list(game['racks'][slot])
 		if rack:
 			game['bag'].extend(rack)
-			random.shuffle(game['bag'])
+			RNG.shuffle(game['bag'])
 			game['racks'][slot] = []
 		# Remove their player tokens so they can't keep acting
 		for token in [t for t, s in room['players'].items() if s == slot]:
@@ -1344,11 +1370,12 @@ def auth_progress():
 
 
 @app.route('/auth/style', methods=['POST'])
+@user_first
 @rooms_locked
 def auth_style():
 	'''Choose an unlocked tile style. Rooms the player sits in pick it up right away.'''
 
-	uid = get_request_user_id()
+	uid = g.user_id
 	if uid is None:
 		return jsonify({'error': 'Not authenticated'}), 401
 	sid = str((request.get_json(silent=True) or {}).get('style') or '')
@@ -1364,9 +1391,10 @@ def auth_style():
 
 
 @app.route('/auth/active_rooms', methods=['GET'])
+@user_first
 @rooms_locked
 def auth_active_rooms():
-	uid = get_request_user_id()
+	uid = g.user_id
 	if uid is None:
 		return jsonify({'rooms': []})
 	out = []

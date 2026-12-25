@@ -14,6 +14,7 @@ from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 SPEED_TURN_SECONDS = 60
 SPEED_MAX_TURNS = 5
 SPEED_MAX_MISSES = 3
+RNG = random.SystemRandom() # tile draws must not be predictable
 MIN_PLAYERS = 2
 MAX_PLAYERS_CAP = 4
 
@@ -217,7 +218,7 @@ def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 	bag = []
 	for letter, count in TILE_DISTRIBUTION.items():
 		bag.extend([letter] * count)
-	random.shuffle(bag)
+	RNG.shuffle(bag)
 	racks = [[bag.pop() for _ in range(7)] for _ in range(max_players)]
 	return {
 		'mode': mode if mode in ('classic', 'random') else 'classic',
@@ -336,7 +337,7 @@ def clean_placements(raw):
 		try:
 			r, c = int(p['row']), int(p['col'])
 			letter = str(p['letter']).upper()
-		except (KeyError, TypeError, ValueError):
+		except (KeyError, OverflowError, TypeError, ValueError):
 			return None
 		if not (0 <= r < 15 and 0 <= c < 15) or len(letter) != 1 or letter not in move_gen.ALPHA or (r, c) in seen:
 			return None
@@ -535,7 +536,7 @@ def _ai_swap_or_pass(room):
 	if len(bag) >= 7 and rack:
 		game['racks'][ai_slot] = [bag.pop() for _ in rack]
 		bag.extend(rack)
-		random.shuffle(bag)
+		RNG.shuffle(bag)
 		game['consecutive_passes'] = 0
 		set_last_action(game, ai_slot, 'swap')
 	else:
