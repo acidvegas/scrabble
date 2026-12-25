@@ -1265,7 +1265,19 @@ function onPinchPointerEnd(e) {
 	if (pinchPointers.size < 2) pinchActive = false;
 }
 
+// Desktop windows only: a phone's keyboard also shrinks the page, and phones always fit the board
+const DESKTOP = window.matchMedia('(hover: hover) and (pointer: fine)');
+const MIN_SQUARE = 15; // px per square, below this the letters can't be read
+
+function checkBoardFits() {
+	const wrap = boardEl.parentElement;
+	const height = wrap.clientHeight + messageBar.offsetHeight; // a passing message must not bring the notice up
+	const tooSmall = DESKTOP.matches && Math.min(wrap.clientWidth, height) < MIN_SQUARE * boardSize;
+	document.getElementById('too-small').classList.toggle('hidden', !tooSmall);
+}
+
 new ResizeObserver(() => {
+	checkBoardFits();
 	if (zoomState.active) { clampPan(); applyZoom(); }
 }).observe(boardEl.parentElement);
 
@@ -1433,6 +1445,7 @@ async function loadState(preservePending) {
 		cursor = null;
 		zoomOut();
 		buildBoard();
+		checkBoardFits();
 	}
 	state.rack = mergeRack(state.rack, s.rack);
 	state.scores = s.scores;

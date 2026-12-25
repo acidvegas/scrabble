@@ -236,7 +236,7 @@ input:focus-visible,
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	font-size: clamp(6px, calc(34.5cqw / var(--size, 15)), 17px);
+	font-size: clamp(6px, calc(min(34.5cqw, 40cqh) / var(--size, 15)), 17px);
 	font-weight: normal;
 	color: #6b6b80;
 	text-align: center;
@@ -256,7 +256,7 @@ input:focus-visible,
 .cell.DL { background: var(--mark, none) var(--dl); color: #1a3d80; }
 .cell.ZL { background: #2a2a3a; color: #ff7a90; box-shadow: inset 0 0 0 1px rgba(255, 122, 144, 0.45); }
 .cell.ST { background: radial-gradient(circle, #ffd24d, var(--star)); color: white; }
-.cell.ST::before { content: '★'; font-size: clamp(10px, calc(42cqw / var(--size, 15)), 26px); }
+.cell.ST::before { content: '★'; font-size: clamp(10px, calc(min(42cqw, 60cqh) / var(--size, 15)), 26px); }
 .cell.TW::before, .cell.DW::before, .cell.TL::before, .cell.DL::before, .cell.ZL::before { content: attr(data-bonus); }
 
 .cell.has-tile {
@@ -401,7 +401,7 @@ input:focus-visible,
 }
 
 .cell .tile-letter {
-	font-size: clamp(7px, calc(51cqw / var(--size, 15)), 28px);
+	font-size: clamp(7px, calc(min(51cqw, 62cqh) / var(--size, 15)), 28px);
 	font-weight: bold;
 	line-height: 1;
 }
@@ -410,7 +410,7 @@ input:focus-visible,
 	position: absolute;
 	bottom: 1px;
 	right: 2px;
-	font-size: clamp(5px, calc(28.5cqw / var(--size, 15)), 13px);
+	font-size: clamp(5px, calc(min(28.5cqw, 31cqh) / var(--size, 15)), 13px);
 	font-weight: bold;
 	opacity: 0.95;
 	line-height: 1;
@@ -725,6 +725,31 @@ input:focus-visible,
 	font-size: 14px;
 	color: white;
 }
+
+/* below the popups, so the home screen and menus still work in a small window */
+#too-small {
+	position: fixed;
+	inset: 0;
+	z-index: 50;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 12px;
+	background: #0b0b16;
+}
+#too-small.hidden { display: none; }
+.too-small-box {
+	display: grid;
+	gap: 4px;
+	padding: 14px 20px;
+	text-align: center;
+	font-size: 13px;
+	color: #b0b0c8;
+	background: #1f1f33;
+	border-radius: 14px;
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+.too-small-box strong { font-size: 16px; color: #e8e8f0; }
 
 .overlay {
 	position: fixed;
