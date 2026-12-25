@@ -10,6 +10,9 @@ fi
 if [ -n "$SCRABBLE_PUBLIC_URL" ]; then
 	set -- "$@" -e SCRABBLE_PUBLIC_URL
 fi
+if [ -n "$SCRABBLE_TRUST_PROXY" ]; then
+	set -- "$@" -e SCRABBLE_TRUST_PROXY
+fi
 docker build -t scrabble .
 docker run --rm --user root -v scrabble_data:/data scrabble chown -R app:app /data # data made by older root containers
 docker rm -f scrabble 2>/dev/null || true

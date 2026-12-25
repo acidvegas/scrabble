@@ -52,10 +52,10 @@ class TestApp(unittest.TestCase):
 		auth.ATTEMPTS.clear()
 
 
-	def call(self, path: str, body: dict = None, auth_token: str = '') -> tuple:
+	def call(self, path: str, body: dict = None, auth_token: str = '', player_token: str = '') -> tuple:
 		'''Make a GET or POST request and return (JSON reply, status).'''
 
-		headers = {'X-Auth-Token': auth_token}
+		headers = {'X-Auth-Token': auth_token, 'X-Player-Token': player_token}
 		resp    = self.client.get(path, headers=headers) if body is None else self.client.post(path, json=body, headers=headers)
 		return resp.get_json(), resp.status_code
 
@@ -275,7 +275,7 @@ class TestApp(unittest.TestCase):
 		b, _ = self.call('/join_room', {'room_id': a['room_id'], 'name': 'Y'})
 		self.call('/forfeit', {'room_id': b['room_id'], 'player_token': b['player_token']})
 		self.assertEqual(self.call('/rematch', {'room_id': a['room_id'], 'player_token': a['player_token']}), ({'error': 'Rematch unavailable, a player forfeited'}, 400))
-		s, _ = self.call(f'/state?room_id={a["room_id"]}&player_token={a["player_token"]}')
+		s, _ = self.call(f'/state?room_id={a["room_id"]}', player_token=a["player_token"])
 		self.assertEqual((s['game_over'], s['forfeited_slots'], s['rematch']), (True, [1], [False, False]))
 
 
@@ -347,7 +347,7 @@ class TestApp(unittest.TestCase):
 
 
 	def test_standalone_login_limits(self):
-		'''The 11th failed login for one account is refused even with the right password, and another account still signs in.'''
+		'''The 11th failed login for one account from one IP is refused even with the right password, while another account or another IP still signs in, up to 100 failures from everywhere.'''
 
 		for name in ('erin', 'frank'):
 			cap  = self.call('/auth/captcha')[0]
@@ -357,6 +357,9 @@ class TestApp(unittest.TestCase):
 		self.assertEqual(codes, [401] * 10)
 		self.assertEqual(self.call('/auth/login', {'username': 'erin', 'password': 'hunter22x'}), ({'error': 'Too many failed logins, try again in 15 minutes'}, 429))
 		self.assertEqual(self.call('/auth/login', {'username': 'frank', 'password': 'hunter22x'})[1], 200)
+		self.assertEqual(self.client.post('/auth/login', json={'username': 'erin', 'password': 'hunter22x'}, environ_base={'REMOTE_ADDR': '198.51.100.8'}).status_code, 200)
+		auth.ATTEMPTS['account:erin'] = [time.time()] * 100
+		self.assertEqual(self.client.post('/auth/login', json={'username': 'erin', 'password': 'hunter22x'}, environ_base={'REMOTE_ADDR': '198.51.100.8'}).status_code, 429)
 
 
 	def test_standalone_no_cookie(self):
@@ -369,6 +372,26 @@ class TestApp(unittest.TestCase):
 		for r in replies:
 			self.assertEqual(r.headers.getlist('Set-Cookie'), [])
 		self.assertEqual(self.client.get('/auth/sso').status_code, 404)
+
+
+	def test_standalone_names(self):
+		'''Account names can't be used by guests or signed up again in another case, and a signed in player's name can't be changed.'''
+
+		def signup(name):
+			cap = self.call('/auth/captcha')[0]
+			return self.call('/auth/signup', {'username': name, 'password': 'hunter22x', 'captcha_id': cap['captcha_id'], 'captcha_answer': auth.CAPTCHAS[cap['captcha_id']][0]})
+		token = signup('Grace')[0]['auth_token']
+		self.assertEqual(signup('GRACE')[1], 409)
+		_room, a, b = self.pair()
+		taken = ({'error': server.NAME_TAKEN}, 409)
+		self.assertEqual(self.call('/set_name', {**a, 'name': 'grace'}), taken)
+		self.assertEqual(self.call('/create_room', {'name': 'Grace'}), taken)
+		self.assertEqual(self.call('/watch_room', {'room_id': a['room_id'], 'name': 'Grace'}), taken)
+		self.assertEqual(self.call('/set_name', {**b, 'name': 'BOB'})[1], 200)
+		mine, _ = self.call('/create_room', {'name': 'whatever', 'auth_token': token})
+		self.assertEqual(self.state(mine)['names'][0], 'Grace')
+		self.assertEqual(self.call('/join_room', {'room_id': mine['room_id'], 'name': 'GRACE'}), taken)
+		self.assertEqual(self.call('/set_name', {'room_id': mine['room_id'], 'player_token': mine['player_token'], 'name': 'BOB'})[1], 403)
 
 
 	def test_standalone_sends_nothing(self):
@@ -387,24 +410,64 @@ class TestApp(unittest.TestCase):
 		self.assertFalse(any(getattr(t, '_target', None) is server.presence_loop for t in threading.enumerate()))
 
 
+	def test_room_code_guessing(self):
+		'''After 20 wrong room codes in a minute an IP can't look up, join or watch rooms, and others still can.'''
+
+		room, a, _b = self.pair(max_players=3)[:3]
+		ip = {'REMOTE_ADDR': '198.51.100.9'}
+		for _ in range(20):
+			self.assertEqual(self.client.get('/room_exists/zzzz', environ_base=ip).status_code, 200)
+		for resp in (self.client.get(f'/room_exists/{a["room_id"]}', environ_base=ip), *[self.client.post(path, json={'room_id': a['room_id'], 'name': 'Z'}, environ_base=ip) for path in ('/join_room', '/watch_room')]):
+			self.assertEqual(resp.status_code, 429)
+		self.assertTrue(self.call(f'/room_exists/{a["room_id"]}')[0]['exists'])
+
+
+	def test_security_headers(self):
+		'''Every reply carries the security headers, and the policy has no avatar host in standalone mode.'''
+
+		for path in ('/', '/static/script.js', '/healthz', '/nope/nope'):
+			with self.client.get(path) as resp:
+				h = resp.headers
+			self.assertEqual((h['X-Frame-Options'], h['X-Content-Type-Options']), ('DENY', 'nosniff'))
+			self.assertIn("script-src 'self';", h['Content-Security-Policy'])
+			self.assertNotIn('http', h['Content-Security-Policy'])
+
+
+	def test_session_tokens_hashed(self):
+		'''Session tokens are stored hashed, and ones an older version stored unhashed are converted and keep working.'''
+
+		with storage.db_connect() as c:
+			uid = c.execute("INSERT INTO users(username, password_hash, created_at) VALUES('heidi', '', 0)").lastrowid
+			c.execute('INSERT INTO sessions VALUES(?, ?, 0, ?)', ('o' * 43, uid, int(time.time()) + 999))
+			c.commit()
+		storage.init_db()
+		storage.init_db()
+		new = auth.create_session(uid)
+		self.assertEqual((auth.get_user_id_from_token('o' * 43), auth.get_user_id_from_token(new)), (uid, uid))
+		with storage.db_connect() as c:
+			self.assertEqual({len(r[0]) for r in c.execute('SELECT token FROM sessions')}, {64})
+
+
 	def test_stream_limit_per_ip(self):
 		'''One IP may hold 20 event streams, the 21st is refused, and closing a stream frees its slot.'''
 
 		ip      = {'REMOTE_ADDR': '198.51.100.3'}
 		a       = self.client.post('/create_room', json={'name': 'X'}, environ_base={'REMOTE_ADDR': '198.51.100.4'}).get_json()
-		url     = f'/events?room_id={a["room_id"]}&player_token={a["player_token"]}'
-		streams = [self.client.get(url, buffered=False, environ_base=ip) for _ in range(20)]
+		url     = f'/events?room_id={a["room_id"]}'
+		hdr     = {'X-Player-Token': a['player_token']}
+		self.assertEqual(self.client.get(f'{url}&player_token={a["player_token"]}', environ_base=ip).status_code, 404) # never read from the URL, where proxies would log it
+		streams = [self.client.get(url, headers=hdr, buffered=False, environ_base=ip) for _ in range(20)]
 		self.assertTrue(all(r.status_code == 200 for r in streams))
-		self.assertEqual(self.client.get(url, buffered=False, environ_base=ip).status_code, 429)
-		other   = self.client.get(url, buffered=False, environ_base={'REMOTE_ADDR': '198.51.100.5'})
+		self.assertEqual(self.client.get(url, headers=hdr, buffered=False, environ_base=ip).status_code, 429)
+		other   = self.client.get(url, headers=hdr, buffered=False, environ_base={'REMOTE_ADDR': '198.51.100.5'})
 		self.assertEqual(other.status_code, 200)
 		other.close()
 		next(streams[0].response)
 		streams[0].close()
 		streams[1].close()
-		streams = streams[2:] + [self.client.get(url, buffered=False, environ_base=ip) for _ in range(2)]
+		streams = streams[2:] + [self.client.get(url, headers=hdr, buffered=False, environ_base=ip) for _ in range(2)]
 		self.assertTrue(all(r.status_code == 200 for r in streams))
-		self.assertEqual(self.client.get(url, buffered=False, environ_base=ip).status_code, 429)
+		self.assertEqual(self.client.get(url, headers=hdr, buffered=False, environ_base=ip).status_code, 429)
 		for r in streams:
 			r.close()
 		self.assertNotIn('198.51.100.3', server.STREAM_IPS)
@@ -431,10 +494,10 @@ class TestArcade(unittest.TestCase):
 			p.stop()
 
 
-	def call(self, path: str, body: dict = None, auth_token: str = '') -> tuple:
+	def call(self, path: str, body: dict = None, auth_token: str = '', player_token: str = '') -> tuple:
 		'''Make a GET or POST request and return (JSON reply, status).'''
 
-		headers = {'X-Auth-Token': auth_token}
+		headers = {'X-Auth-Token': auth_token, 'X-Player-Token': player_token}
 		resp    = self.client.get(path, headers=headers) if body is None else self.client.post(path, json=body, headers=headers)
 		return resp.get_json(), resp.status_code
 
@@ -487,7 +550,7 @@ class TestArcade(unittest.TestCase):
 		room   = server.rooms[a['room_id']]
 		self.assertEqual(self.call('/pass', {'room_id': a['room_id'], 'player_token': a['player_token']})[1], 200)
 		room['game']['ai_play_after'] = 0
-		s, _ = self.call(f'/state?room_id={a["room_id"]}&player_token={a["player_token"]}')
+		s, _ = self.call(f'/state?room_id={a["room_id"]}', player_token=a["player_token"])
 		self.assertEqual(s['current'], 0)
 		self.call('/forfeit', {'room_id': a['room_id'], 'player_token': a['player_token']})
 		act = self.acts(1)[0]
@@ -523,7 +586,7 @@ class TestArcade(unittest.TestCase):
 
 		a, _ = self.call('/create_room', {'name': 'X'})
 		b, _ = self.call('/join_room', {'room_id': a['room_id'], 'name': 'Y'})
-		s, _ = self.call(f'/state?room_id={a["room_id"]}&player_token={a["player_token"]}')
+		s, _ = self.call(f'/state?room_id={a["room_id"]}', player_token=a["player_token"])
 		self.assertNotIn('bag_letters', s)
 		self.assertEqual(sum(s['unseen_letters'].values()), s['bag_count'] + 7)
 
@@ -543,9 +606,9 @@ class TestArcade(unittest.TestCase):
 	def take_turns(self, *players: dict):
 		'''Have every player pass once, in turn order.'''
 
-		slots = {self.call(f'/state?room_id={p["room_id"]}&player_token={p["player_token"]}')[0]['my_slot']: p for p in players}
+		slots = {self.call(f'/state?room_id={p["room_id"]}', player_token=p["player_token"])[0]['my_slot']: p for p in players}
 		for _ in players:
-			s, _ = self.call(f'/state?room_id={players[0]["room_id"]}&player_token={players[0]["player_token"]}')
+			s, _ = self.call(f'/state?room_id={players[0]["room_id"]}', player_token=players[0]["player_token"])
 			current = slots[s['current']]
 			self.assertEqual(self.call('/pass', {'room_id': current['room_id'], 'player_token': current['player_token']})[1], 200)
 
@@ -590,7 +653,7 @@ class TestArcade(unittest.TestCase):
 		with storage.db_connect() as c:
 			self.assertIsNotNone(c.execute('SELECT * FROM user_stats WHERE user_id=1001').fetchone())
 		b, _ = self.call('/join_room', {'room_id': a['room_id'], 'name': 'Y'}, 'tok-b')
-		s, _ = self.call(f'/state?room_id={a["room_id"]}&player_token={b["player_token"]}')
+		s, _ = self.call(f'/state?room_id={a["room_id"]}', player_token=b["player_token"])
 		self.assertEqual((s['user_ids'], s['names']), ([1001, 1002], ['arcadeann', 'arcadebob']))
 		self.take_turns(a, b)
 		self.call('/forfeit', {'room_id': a['room_id'], 'player_token': a['player_token']})
@@ -656,7 +719,7 @@ class TestArcade(unittest.TestCase):
 		with mock.patch.object(arcade, 'presence') as presence:
 			server.report_presence()
 			presence.assert_called_with([])
-			streams = [self.client.get(f'/events?room_id={a["room_id"]}&player_token={t}', buffered=False) for t in (a['player_token'], g['player_token'])]
+			streams = [self.client.get(f'/events?room_id={a["room_id"]}', headers={'X-Player-Token': t}, buffered=False) for t in (a['player_token'], g['player_token'])]
 			server.report_presence()
 			presence.assert_called_with([1001])
 			for r in streams:
@@ -763,14 +826,14 @@ class TestProgress(unittest.TestCase):
 		hdr    = {'X-Auth-Token': tok}
 		uid    = self.client.get('/auth/me', headers=hdr).get_json()['user']['user_id']
 		a      = self.client.post('/create_room', json={'name': 'X', 'vs_computer': True, 'speed': True}, headers=hdr).get_json()
-		s      = self.client.get(f'/state?room_id={a["room_id"]}&player_token={a["player_token"]}').get_json()
+		s      = self.client.get(f'/state?room_id={a["room_id"]}', headers={'X-Player-Token': a["player_token"]}).get_json()
 		self.assertTrue(s['speed_mode'] and s['turn_deadline'])
 		self.assertEqual((s['styles'][0], s['levels'][0]), ('classic', 1))
 		self.assertEqual(self.client.post('/auth/style', json={'style': 'mint'}, headers=hdr).status_code, 403)
 		self.assertEqual(self.client.post('/auth/style', json={'style': 'nope'}, headers=hdr).status_code, 403)
 		self.ended(uid, 'tiles_out', [300, 200])
 		self.assertEqual(self.client.post('/auth/style', json={'style': 'mint'}, headers=hdr).status_code, 200)
-		s = self.client.get(f'/state?room_id={a["room_id"]}&player_token={a["player_token"]}').get_json()
+		s = self.client.get(f'/state?room_id={a["room_id"]}', headers={'X-Player-Token': a["player_token"]}).get_json()
 		self.assertEqual(s['styles'][0], 'mint')
 		view = self.client.get('/auth/progress', headers=hdr).get_json()
 		self.assertEqual((view['style'], view['total']), ('mint', 113))

@@ -17,14 +17,14 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import arcade
 import move_gen
 import progress
-from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username
+from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username, name_taken
 from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, touch_room, unseen_counts, highest_active_other
-from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, get_hint_tokens, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
+from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, get_hint_tokens, hash_token, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
 from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 
 
 app = Flask(__name__)
-app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1 if arcade.enabled() else 0, x_proto=1) # https links in the page metadata behind nginx, and in arcade mode the player's IP for acid-arcade-db rate limits
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1 if arcade.enabled() or os.environ.get('SCRABBLE_TRUST_PROXY') == '1' else 0, x_proto=1) # https links in the page metadata behind nginx, and the player's IP for rate limits when a proxy is known to set it
 app.config['MAX_CONTENT_LENGTH'] = 64 * 1024 # no request needs more than a few KB
 
 CACHE_VERSION = int(time.time())
@@ -38,7 +38,9 @@ CHAT_MAX = 100
 CHAT_TEXT_MAX = 100
 CHAT_RATE_WINDOW = 1.0
 CHAT_RATE_MAX = 2
+NAME_TAKEN = 'That name belongs to an account, sign in or pick another'
 TEXT_FIELDS = ('auth_token', 'captcha_id', 'password', 'player_token', 'room_id', 'text', 'username')
+ROOM_TRIES = 'Too many wrong room codes, wait a minute'
 MAX_SPECTATORS = 50 # watchers kept per room, the oldest is dropped past this
 MAX_SPECTATORS_PER_IP = 10 # watchers one IP keeps per room, its oldest is dropped past this
 
@@ -243,7 +245,6 @@ def events():
 	def stream():
 		try:
 			yield ': ' + (' ' * 2048) + '\n\n'
-			yield 'retry: 3000\n\n'
 			yield 'event: connected\ndata: ok\n\n'
 			while True:
 				try:
@@ -292,7 +293,7 @@ def make_room_id():
 def get_ctx():
 	if request.method == 'GET':
 		rid = (request.args.get('room_id') or '').lower()
-		token = request.headers.get('X-Player-Token') or request.args.get('player_token') or ''
+		token = request.headers.get('X-Player-Token') or ''
 	else:
 		data = request.get_json(silent=True) or {}
 		rid = (data.get('room_id') or '').lower()
@@ -384,7 +385,10 @@ def sitemap():
 @rooms_locked
 def room_exists(rid):
 	rid = rid.lower()
+	if blocked('room', request.remote_addr):
+		return jsonify({'error': ROOM_TRIES}), 429
 	if rid not in rooms:
+		attempt('room', request.remote_addr)
 		return jsonify({'exists': False})
 	room = rooms[rid]
 	max_players = room['game'].get('max_players', 2)
@@ -411,6 +415,18 @@ def check_body():
 		value = data.get(key) or ''
 		if not isinstance(value, str) or any('\ud800' <= ch <= '\udfff' for ch in value):
 			return jsonify({'error': f'Invalid {key}'}), 400
+
+
+@app.after_request
+def security_headers(response):
+	"""Limit what the page may load and who may frame it. Inline styles are allowed because the score bar and progress bars use them."""
+
+	avatars = '/'.join(arcade_public_url().split('/')[:3])
+	response.headers['Content-Security-Policy'] = f"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: {avatars}; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+	response.headers['X-Content-Type-Options'] = 'nosniff'
+	response.headers['X-Frame-Options'] = 'DENY'
+	return response
 
 
 @app.after_request
@@ -444,6 +460,8 @@ def create_room():
 	data = request.get_json(silent=True) or {}
 	user_id = g.user_id
 	name = clean_name(data.get('name')) or 'P1'
+	if user_id is None and name_taken(name):
+		return jsonify({'error': NAME_TAKEN}), 409
 	mode = data.get('mode')
 	if mode not in ('classic', 'random'):
 		mode = 'classic'
@@ -502,7 +520,10 @@ def join_room():
 	data = request.get_json(silent=True) or {}
 	rid = (data.get('room_id') or '').lower().strip()
 	raw_name = clean_name(data.get('name'))
+	if blocked('room', request.remote_addr):
+		return jsonify({'error': ROOM_TRIES}), 429
 	if not rid or rid not in rooms:
+		attempt('room', request.remote_addr)
 		return jsonify({'error': 'Room not found'}), 404
 	room = rooms[rid]
 	max_players = room['game'].get('max_players', 2)
@@ -522,6 +543,8 @@ def join_room():
 	occupied_slots = filled_slots(room)
 	if len(occupied_slots) >= max_players:
 		return jsonify({'error': 'Room is full'}), 403
+	if user_id is None and name_taken(raw_name):
+		return jsonify({'error': NAME_TAKEN}), 409
 	slot = next(i for i in range(max_players) if i not in occupied_slots)
 	name = raw_name or f'P{slot + 1}'
 	token = secrets.token_urlsafe(16)
@@ -591,8 +614,13 @@ def watch_room():
 	data = request.get_json(silent=True) or {}
 	rid = (data.get('room_id') or '').lower().strip()
 	raw_name = clean_name(data.get('name'))
+	if blocked('room', request.remote_addr):
+		return jsonify({'error': ROOM_TRIES}), 429
 	if not rid or rid not in rooms:
+		attempt('room', request.remote_addr)
 		return jsonify({'error': 'Room not found'}), 404
+	if name_taken(raw_name):
+		return jsonify({'error': NAME_TAKEN}), 409
 	room = rooms[rid]
 	room.setdefault('spectators', {})
 	ips = room.setdefault('spectator_ips', {})
@@ -621,6 +649,11 @@ def set_name():
 	name = clean_name(data.get('name'))
 	if not name:
 		return jsonify({'error': 'Name must be letters only (1-9 chars)'}), 400
+	user_ids = room.get('user_ids') or []
+	if 0 <= slot < len(user_ids) and user_ids[slot]:
+		return jsonify({'error': 'Signed in players use their account name'}), 403
+	if name_taken(name):
+		return jsonify({'error': NAME_TAKEN}), 409
 	if slot == SPECTATOR_SLOT:
 		token = (request.get_json(silent=True) or {}).get('player_token') or ''
 		if token in room.get('spectators', {}):
@@ -1237,6 +1270,8 @@ def auth_signup():
 	try:
 		with DB_LOCK:
 			with db_connect() as c:
+				if c.execute('SELECT 1 FROM users WHERE username=? COLLATE NOCASE', (username,)).fetchone():
+					return jsonify({'error': 'Username taken'}), 409
 				cur = c.execute('INSERT INTO users(username, password_hash, created_at) VALUES(?, ?, ?)',
 								(username, pw_hash, now))
 				user_id = cur.lastrowid
@@ -1257,12 +1292,14 @@ def auth_login():
 		return jsonify({'error': 'Username and password required'}), 400
 	if arcade.enabled():
 		return arcade_session_reply(arcade.login(username, password, request.remote_addr))
-	if blocked('account', username.lower()) or blocked('ip', request.remote_addr):
+	login = f'{username.lower()}|{request.remote_addr}'
+	if blocked('login', login) or blocked('account', username.lower()) or blocked('ip', request.remote_addr):
 		return jsonify({'error': 'Too many failed logins, try again in 15 minutes'}), 429
 	with DB_LOCK:
 		with db_connect() as c:
 			row = c.execute('SELECT id, password_hash FROM users WHERE username=?', (username,)).fetchone()
 	if not row or not check_password_hash(row['password_hash'], password):
+		attempt('login', login)
 		attempt('account', username.lower())
 		attempt('ip', request.remote_addr)
 		return jsonify({'error': 'Invalid username or password'}), 401
@@ -1283,7 +1320,7 @@ def auth_logout():
 	if token:
 		with DB_LOCK:
 			with db_connect() as c:
-				c.execute('DELETE FROM sessions WHERE token=?', (token,))
+				c.execute('DELETE FROM sessions WHERE token=?', (hash_token(token),))
 				c.commit()
 	return jsonify({'ok': True})
 

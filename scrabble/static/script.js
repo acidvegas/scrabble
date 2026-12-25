@@ -203,10 +203,6 @@ function authParams() {
 	return { room_id: state.roomId, player_token: state.playerToken };
 }
 
-function authQuery() {
-	return `room_id=${encodeURIComponent(state.roomId)}&player_token=${encodeURIComponent(state.playerToken)}`;
-}
-
 function notifyEnabled() {
 	return 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem('scrabble_notify') === '1';
 }
@@ -2093,7 +2089,9 @@ async function renderActiveRooms() {
 	// Finished rooms stay on the server for rematches, so ask which rooms still exist: drop the ones that are gone, mark the ones that are over so their final results can still be opened.
 	const live = await Promise.all(Object.keys(map).filter(r => r !== urlRid).map(async (r) => {
 		try {
-			const d = await (await fetch(`/room_exists/${encodeURIComponent(r)}`)).json();
+			const resp = await fetch(`/room_exists/${encodeURIComponent(r)}`);
+			if (!resp.ok) return { r, over: false };
+			const d = await resp.json();
 			if (!d.exists) { delRoomCred(r); return null; }
 			return { r, over: !!d.game_over };
 		} catch (e) {
@@ -2509,7 +2507,7 @@ document.getElementById('btn-create-room').addEventListener('click', async () =>
 		const ok = isUrlWatchMode()
 			? await watchByRoomId(urlRid, name)
 			: await joinByRoomId(urlRid, name);
-		if (ok) return;
+		if (ok !== false) return;
 		history.replaceState(null, '', '/');
 		document.body.classList.remove('join-via-url');
 		document.body.classList.remove('watch-via-url');
@@ -2554,6 +2552,11 @@ async function joinByRoomId(rid, name) {
 		body: JSON.stringify(body),
 	});
 	const data = await r.json();
+	if (r.status === 409) { // the name is taken: keep the room link so another name can be tried
+		landingError.textContent = data.error;
+		announce(data.error);
+		return null;
+	}
 	if (!r.ok) {
 		landingError.textContent = `${data.error || 'Could not join'} (${rid}) — tap Create Room to start a new game`;
 		announce(landingError.textContent);
@@ -2574,6 +2577,11 @@ async function watchByRoomId(rid, name) {
 		body: JSON.stringify({ room_id: rid, name }),
 	});
 	const data = await r.json();
+	if (r.status === 409) { // the name is taken: keep the room link so another name can be tried
+		landingError.textContent = data.error;
+		announce(data.error);
+		return null;
+	}
 	if (!r.ok) {
 		landingError.textContent = `${data.error || 'Could not watch'} (${rid})`;
 		announce(landingError.textContent);
@@ -2960,7 +2968,7 @@ joinInput.addEventListener('keydown', e => {
 });
 
 function openNameEditor() {
-	if (!state.roomId || state.mySlot === null) return;
+	if (!state.roomId || state.mySlot === null || state.userIds[state.mySlot]) return; // accounts always show their own name
 	nameInput.value = state.names[state.mySlot] || state.playerName || '';
 	nameError.textContent = '';
 	nameOverlay.classList.remove('hidden');
@@ -3067,7 +3075,7 @@ if (btnMenu && menuOverlay) {
 }
 
 let pollTimer = null;
-let eventSource = null;
+let eventStream = null; // AbortController of the open /events stream
 let sseConnected = false;
 let pendingRefresh = false;
 
@@ -3083,17 +3091,39 @@ async function safeRefresh() {
 let lastSseAt = 0;
 function markSse() { lastSseAt = Date.now(); sseConnected = true; }
 
+// Reads /events with fetch instead of EventSource, which can't send headers and would put the player token in the URL
+async function readEvents(stream) {
+	while (!stream.signal.aborted) {
+		try {
+			const r = await fetch('/events?room_id=' + encodeURIComponent(state.roomId), { headers: { 'X-Player-Token': state.playerToken }, signal: stream.signal });
+			if (r.status === 404) return;
+			if (r.ok) {
+				const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+				let buffer = '';
+				for (;;) {
+					const { value, done } = await reader.read();
+					if (done) break;
+					const events = (buffer + value).split('\n\n');
+					buffer = events.pop();
+					for (const e of events) {
+						if (!e.startsWith('event: ')) continue; // padding, retry and pings
+						markSse();
+						if (e.startsWith('event: state')) safeRefresh();
+					}
+				}
+			}
+		} catch (e) {}
+		if (stream.signal.aborted) return;
+		sseConnected = false;
+		await new Promise(resolve => setTimeout(resolve, 3000));
+	}
+}
+
 function startPolling() {
 	stopRealtime();
-	if (state.roomId && state.playerToken && typeof EventSource !== 'undefined') {
-		try {
-			eventSource = new EventSource(`/events?${authQuery()}`);
-			eventSource.addEventListener('state', () => { markSse(); safeRefresh(); });
-			eventSource.addEventListener('connected', () => { markSse(); });
-			eventSource.onerror = () => { sseConnected = false; };
-		} catch (e) {
-			eventSource = null;
-		}
+	if (state.roomId && state.playerToken) {
+		eventStream = new AbortController();
+		readEvents(eventStream);
 	}
 	pollTimer = setInterval(async () => {
 		if (pendingRefresh) { await safeRefresh(); return; }
@@ -3105,7 +3135,7 @@ function startPolling() {
 
 function stopRealtime() {
 	if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-	if (eventSource) { try { eventSource.close(); } catch (e) {} eventSource = null; }
+	if (eventStream) { eventStream.abort(); eventStream = null; }
 	sseConnected = false;
 	lastSseAt = 0;
 }
@@ -3164,7 +3194,9 @@ async function init() {
 		try {
 			const checkR = await fetch(`/room_exists/${urlRid}`);
 			const info = await checkR.json();
-			if (!info.exists) {
+			if (!checkR.ok) {
+				fullMessage = info.error;
+			} else if (!info.exists) {
 				fullMessage = `Room ${urlRid} no longer exists.`;
 				history.replaceState(null, '', '/');
 			} else if (info.full && !watchMode) {

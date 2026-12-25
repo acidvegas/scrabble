@@ -284,7 +284,7 @@ def unseen_counts(game, my_slot):
 def clean_name(raw):
 	if not raw:
 		return ''
-	s = ''.join(ch for ch in str(raw) if ch.isalpha())[:9]
+	s = ''.join(ch for ch in str(raw) if ch.isascii() and ch.isalpha())[:9]
 	return s.upper()
 
 

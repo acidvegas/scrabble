@@ -54,6 +54,7 @@ Players create a room and share its 4-character code. Words are checked against 
 | AI          | Play against the computer at difficulty 1-100, or as "Stacker", which goes for the most words per play |
 
 - Optional accounts *(username, password and a captcha)* track wins, streaks, best plays and most-played words
+- Account names are reserved, so guests can't pose as a registered player
 - Failed logins are limited per account and per IP, and the captcha is drawn as paths so its answer is not in the markup
 - Signed-in players earn a hint token for every 5 wins, up to 5 tokens
 - Signed-in players level up by finishing games against the computer and unlock 113 tile styles, each with its own challenge *(difficulty, streaks, modes, big plays, comebacks and more)*
@@ -86,6 +87,8 @@ The server listens on port `1337`. If `scrabble/words/nwl2023.txt` is missing, i
 ```
 
 This builds the `scrabble` image and starts a container named `scrabble`, bound to `127.0.0.1:1337` with the `scrabble_data` volume mounted at `/data`. Put a reverse proxy in front of it to serve it publicly.
+
+Behind a reverse proxy, set `SCRABBLE_TRUST_PROXY=1` when running `setup.sh` so the per-IP limits use each player's own address, and have the proxy set the `X-Forwarded-For` header *(nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`)*. Without it every player shares the proxy's address and its limits. Leave it off if players can reach the game directly, since they could then fake their address. It is always on with acid-arcade-db.
 
 If the game is reachable on more than one domain, set `SCRABBLE_PUBLIC_URL` *(e.g. `https://scrabble.acid.vegas`)* to the main one. The canonical link, share cards, robots.txt and sitemap then point there instead of at whichever host the request used. `setup.sh` passes it to the container when it is set.
 

@@ -10,7 +10,7 @@ import time
 from flask import request
 
 import arcade
-from storage import DB_LOCK, db_connect
+from storage import DB_LOCK, db_connect, hash_token
 
 
 CAPTCHA_TTL = 300
@@ -24,7 +24,7 @@ ARCADE_POLL = 60
 CAPTCHA_MAX = 5000 # captchas kept at once, the oldest are dropped past this
 ATTEMPTS = {} # rate limit key -> recent attempt times
 ATTEMPTS_LOCK = threading.Lock()
-LIMITS = {'account': (10, 900), 'ip': (30, 900), 'captcha': (30, 60)} # kind -> (attempts, seconds)
+LIMITS = {'login': (10, 900), 'account': (100, 900), 'ip': (30, 900), 'captcha': (30, 60), 'room': (20, 60)} # kind -> (attempts, seconds). login is one account from one IP, account is one account from everywhere, so a stranger can't easily lock a player out
 
 # Captcha glyphs as strokes on a 10 wide, 14 tall grid (y down). They are drawn as warped SVG paths, so the answer is never in the markup as text.
 GLYPHS = {
@@ -208,7 +208,7 @@ def create_session(user_id):
 	with DB_LOCK:
 		with db_connect() as c:
 			c.execute('INSERT INTO sessions(token, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)',
-					  (token, user_id, now, expires))
+					  (hash_token(token), user_id, now, expires))
 			c.commit()
 	return token
 
@@ -218,7 +218,7 @@ def get_user_id_from_token(token):
 		return None
 	with DB_LOCK:
 		with db_connect() as c:
-			row = c.execute('SELECT user_id, expires_at FROM sessions WHERE token=?', (token,)).fetchone()
+			row = c.execute('SELECT user_id, expires_at FROM sessions WHERE token=?', (hash_token(token),)).fetchone()
 	if not row:
 		return None
 	if row['expires_at'] < time.time():
@@ -232,6 +232,13 @@ def get_username(user_id):
 	with db_connect() as c:
 		row = c.execute('SELECT username FROM users WHERE id=?', (user_id,)).fetchone()
 	return row['username'] if row else None
+
+
+def name_taken(name: str) -> bool:
+	'''True if an account that has played here uses this name, ignoring case, so guests can't pose as it.'''
+
+	with db_connect() as c:
+		return c.execute('SELECT 1 FROM users WHERE username=? COLLATE NOCASE', (name,)).fetchone() is not None
 
 
 def get_request_user_id():

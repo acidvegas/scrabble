@@ -1,6 +1,7 @@
 # scrabble - Developed by acidvegas in Python (https://github.com/acidvegas)
 # storage.py
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -22,6 +23,12 @@ def db_connect():
 	conn = sqlite3.connect(DB_PATH)
 	conn.row_factory = sqlite3.Row
 	return conn
+
+
+def hash_token(token: str) -> str:
+	'''How a session token is stored, so a leaked database or backup can't be used to sign in.'''
+
+	return hashlib.sha256(token.encode()).hexdigest()
 
 
 def init_db():
@@ -56,6 +63,8 @@ def init_db():
 		]:
 			if col not in existing_cols:
 				c.execute(f'ALTER TABLE user_stats ADD COLUMN {col} {ddl}')
+		for row in c.execute('SELECT token FROM sessions WHERE length(token) != 64').fetchall(): # stored unhashed by older versions
+			c.execute('UPDATE sessions SET token=? WHERE token=?', (hash_token(row['token']), row['token']))
 		c.commit()
 
 
