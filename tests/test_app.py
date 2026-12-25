@@ -817,6 +817,17 @@ class TestProgress(unittest.TestCase):
 		self.assertEqual(progress.player_view(9102)['xp'], 0)
 
 
+	def test_speed_styles(self):
+		'''A Speed win against the computer unlocks the Speed styles, but not the ones for low scores or few turns that a 5-turn game makes easy.'''
+
+		play = ([{'row': 7, 'col': 7 + i, 'letter': ch} for i, ch in enumerate('CAT')], [('CAT', [(7, 7 + i, ch, True) for i, ch in enumerate('CAT')])], 25)
+		easy = {'velvet', 'static', 'void', 'cryo', 'snow-globe', 'glacier'}
+		got  = set(self.ended(9103, 'turn_limit', [150, 140], difficulty=80, plays=[play], speed=True)['game']['progress']['0']['unlocked'])
+		self.assertTrue({'neon-pink', 'neon-blue'} <= got)
+		self.assertEqual(got & easy, set())
+		self.assertTrue(easy <= set(self.ended(9104, 'tiles_out', [150, 140], difficulty=80, plays=[play])['game']['progress']['0']['unlocked']))
+
+
 	def test_style_routes(self):
 		'''Locked styles are refused, an unlocked one shows in the rooms the player sits in, and Speed works against the computer.'''
 

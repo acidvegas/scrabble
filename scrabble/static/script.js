@@ -2522,7 +2522,7 @@ document.getElementById('btn-create-room').addEventListener('click', async () =>
 	const stackerOn = !!(document.getElementById('stacker-checkbox') && document.getElementById('stacker-checkbox').checked);
 	const aiDifficulty = parseInt(document.getElementById('difficulty-slider').value, 10) || 50;
 	const body = vsComputer
-		? { name, mode: selectedMode, speed: false, challenge_mode: false, transparent_mode: false, max_players: selectedMaxPlayers, vs_computer: true, ai_difficulty: stackerOn ? 100 : aiDifficulty, ai_style: stackerOn ? 'stacker' : 'score' }
+		? { name, mode: selectedMode, speed, challenge_mode: false, transparent_mode: false, max_players: selectedMaxPlayers, vs_computer: true, ai_difficulty: stackerOn ? 100 : aiDifficulty, ai_style: stackerOn ? 'stacker' : 'score' }
 		: { name, mode: selectedMode, speed, challenge_mode: challengeMode, transparent_mode: transparentMode, max_players: selectedMaxPlayers };
 	if (state.authToken) body.auth_token = state.authToken;
 	const r = await fetch('/create_room', {

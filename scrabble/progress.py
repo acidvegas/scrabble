@@ -44,6 +44,7 @@ def game_xp(g: dict) -> int:
 
 
 # Each style: (id, name, family, tier, unlock text, condition(c, g), progress(c) -> (current, target) or None)
+# Styles for low scores or few turns need a full-length game, because a Speed game is only 5 turns.
 # c holds the player's lifetime counters after this game (plus 'level' and 'count'), g this game's summary.
 def _count(key, n):
 	return (lambda c, g: c.get(key, 0) >= n), (lambda c: (c.get(key, 0), n))
@@ -116,11 +117,11 @@ STYLES = [
 	_s('mars',                'Mars',                10, 'epic',      'Score 600+ in a game',                                    _feat(lambda g: g['score'] >= 600)),
 	_s('black-hole',          'Black Hole',          10, 'legendary', 'Score 700+ in a game',                                    _feat(lambda g: g['score'] >= 700)),
 	_s('ember',               'Ember',               11, 'uncommon',  'Win by 100+ (diff 50+)',                                  ((lambda c, g: g['won'] and g['diff'] >= 50 and g['margin'] >= 100), None)),
-	_s('snow-globe',          'Snow Globe',          11, 'rare',      'Hold the AI under 250 and win (diff 50+)',                ((lambda c, g: g['won'] and g['diff'] >= 50 and g['ai_score'] < 250), None)),
-	_s('frostbite',           'Frostbite',           11, 'rare',      'Hold the AI under 300 in 25 wins (diff 60+)',             _count('under300_wins60', 25)),
-	_s('cryo',                'Cryo',                11, 'rare',      'Win where the AI never scores a 30+ play (diff 70+)',     ((lambda c, g: g['won'] and g['diff'] >= 70 and g['ai_max_play'] < 30), None)),
+	_s('snow-globe',          'Snow Globe',          11, 'rare',      'Hold the AI under 250 and win (diff 50+, not Speed)',     ((lambda c, g: g['won'] and not g['speed'] and g['diff'] >= 50 and g['ai_score'] < 250), None)),
+	_s('frostbite',           'Frostbite',           11, 'rare',      'Hold the AI under 300 in 25 wins (diff 60+, not Speed)',  _count('under300_wins60', 25)),
+	_s('cryo',                'Cryo',                11, 'rare',      'Win where the AI never scores a 30+ play (diff 70+, not Speed)', ((lambda c, g: g['won'] and not g['speed'] and g['diff'] >= 70 and g['ai_max_play'] < 30), None)),
 	_s('lava',                'Lava',                11, 'epic',      'Win by 200+ (diff 70+)',                                  ((lambda c, g: g['won'] and g['diff'] >= 70 and g['margin'] >= 200), None)),
-	_s('glacier',             'Glacier',             11, 'epic',      'Hold the AI under 200 and win (diff 80+)',                ((lambda c, g: g['won'] and g['diff'] >= 80 and g['ai_score'] < 200), None)),
+	_s('glacier',             'Glacier',             11, 'epic',      'Hold the AI under 200 and win (diff 80+, not Speed)',     ((lambda c, g: g['won'] and not g['speed'] and g['diff'] >= 80 and g['ai_score'] < 200), None)),
 	_s('plasma',              'Plasma',              11, 'legendary', 'Win by 300+ (diff 90+)',                                  ((lambda c, g: g['won'] and g['diff'] >= 90 and g['margin'] >= 300), None)),
 	_s('sticky-note',         'Sticky Note',         12, 'common',    'Play a 7-letter word',                                    _feat(lambda g: g['longest'] >= 7)),
 	_s('notebook',            'Notebook',            12, 'common',    'Play 100 words',                                          _count('words', 100)),
@@ -139,7 +140,7 @@ STYLES = [
 	_s('denim',               'Denim',               14, 'common',    'Cover 25 triple-word squares',                            _count('tw', 25)),
 	_s('felt',                'Felt',                14, 'uncommon',  'Use both blanks in one game and win',                     ((lambda c, g: g['won'] and g['diff'] >= FEAT_MIN_DIFF and g['blanks'] >= 2), None)),
 	_s('plaid',               'Plaid',               14, 'rare',      'Double-double (two DW in one play)',                      _feat(lambda g: g['dw2'])),
-	_s('velvet',              'Velvet',              14, 'epic',      'Win where every one of your plays scored 20+ (diff 60+)', ((lambda c, g: g['won'] and g['diff'] >= 60 and g['plays'] > 0 and g['min_play'] >= 20), None)),
+	_s('velvet',              'Velvet',              14, 'epic',      'Win where every one of your plays scored 20+ (diff 60+, not Speed)', ((lambda c, g: g['won'] and not g['speed'] and g['diff'] >= 60 and g['plays'] > 0 and g['min_play'] >= 20), None)),
 	_s('silk',                'Silk',                14, 'legendary', 'Triple-triple (two TW in one play)',                      _feat(lambda g: g['tw2'])),
 	_s('circuit',             'Circuit',             15, 'uncommon',  'Beat Stacker',                                            _win(0, stacker=1)),
 	_s('carbon',              'Carbon',              15, 'rare',      'Beat Stacker 15 times',                                   _count('stacker_wins', 15)),
@@ -158,8 +159,8 @@ STYLES = [
 	_s('ink',                 'Ink',                 17, 'common',    'Win without swapping (diff 40+)',                         ((lambda c, g: g['won'] and g['diff'] >= 40 and not g['swaps']), None)),
 	_s('chalk',               'Chalk',               17, 'uncommon',  'Win without passing or swapping (diff 60+)',              ((lambda c, g: g['won'] and g['diff'] >= 60 and not g['swaps'] and not g['passes']), None)),
 	_s('charcoal',            'Charcoal',            17, 'rare',      'Win 25 games without hints (diff 70+)',                   _count('nohint_wins70', 25)),
-	_s('static',              'Static',              17, 'epic',      'Win without a single 2-letter word (diff 70+)',           ((lambda c, g: g['won'] and g['diff'] >= 70 and g['plays'] > 0 and not g['two_letter']), None)),
-	_s('void',                'Void',                17, 'legendary', 'Win in 10 or fewer of your turns (diff 70+)',             ((lambda c, g: g['won'] and g['diff'] >= 70 and g['turns'] <= 10), None)),
+	_s('static',              'Static',              17, 'epic',      'Win without a single 2-letter word (diff 70+, not Speed)', ((lambda c, g: g['won'] and not g['speed'] and g['diff'] >= 70 and g['plays'] > 0 and not g['two_letter']), None)),
+	_s('void',                'Void',                17, 'legendary', 'Win in 10 or fewer of your turns (diff 70+, not Speed)',  ((lambda c, g: g['won'] and not g['speed'] and g['diff'] >= 70 and g['turns'] <= 10), None)),
 	_s('champagne',           'Champagne',           18, 'uncommon',  'Play AI games on 7 different days',                       _count('days', 7)),
 	_s('onyx-gold',           'Onyx & Gold',         18, 'rare',      'Play AI games 14 days in a row',                          _count('best_day_streak', 14)),
 	_s('rose-gold',           'Rose Gold',           18, 'epic',      'Play AI games on 100 different days',                     _count('days', 100)),
@@ -347,7 +348,7 @@ def record_game(room: dict, reason: str) -> dict:
 					if g['stacker']:
 						c['stacker_wins'] = c.get('stacker_wins', 0) + 1
 						c['stacker_streak'] = c.get('stacker_streak', 0) + 1
-					if d >= 60 and g['ai_score'] < 300:
+					if d >= 60 and g['ai_score'] < 300 and not g['speed']:
 						c['under300_wins60'] = c.get('under300_wins60', 0) + 1
 					if d >= 50 and g['max_deficit'] >= 50:
 						c['trail50_wins'] = c.get('trail50_wins', 0) + 1
