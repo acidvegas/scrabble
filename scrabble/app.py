@@ -251,6 +251,7 @@ def events():
 					msg = q.get(timeout=10)
 					yield f'event: state\ndata: {msg}\n\n'
 				except queue.Empty:
+					touch_room(room) # a room with an open tab stays alive
 					yield ': ping\n\n'
 		except GeneratorExit:
 			pass
@@ -314,12 +315,7 @@ def get_ctx():
 
 
 def maybe_run_ai(room):
-	"""If it's the AI's turn and the think-delay has elapsed, take the turn.
-
-	Callers hold ROOMS_LOCK, so concurrent /state polls can't both fire a turn.
-	"""
-	if not room:
-		return False
+	"""If it's the AI's turn and the think-delay has elapsed, take the turn. Returns True if it did."""
 	game = room['game']
 	if not game.get('vs_computer'):
 		return False
@@ -330,13 +326,34 @@ def maybe_run_ai(room):
 		return False
 	if time.time() < game.get('ai_play_after', 0):
 		return False
-	rid = room.get('_rid')
 	ai_take_turn(room)
 	after_action_speed(room, ai_slot)
 	touch_room(room)
-	save_room(rid, room)
-	notify_room(rid)
 	return True
+
+
+def run_timers():
+	"""Skip Speed turns that ran out and play the computer turns that are due, so clients only hear about changes instead of asking every second."""
+	for rid, room in list(rooms.items()):
+		with ROOMS_LOCK:
+			if rid not in rooms:
+				continue
+			room['_rid'] = rid
+			try:
+				if check_speed_timeout(room) or maybe_run_ai(room):
+					save_room(rid, room)
+					notify_room(rid)
+			except Exception as e:
+				print(f'timers failed for {rid}: {e}')
+
+
+def timer_loop():
+	while True:
+		time.sleep(0.5)
+		run_timers()
+
+
+threading.Thread(target=timer_loop, daemon=True).start()
 
 
 @app.route('/')
@@ -431,7 +448,9 @@ def security_headers(response):
 
 @app.after_request
 def no_cache(response):
-	if request.path == '/' or request.path.startswith('/static/'):
+	if request.path.startswith('/static/') and request.args.get('v') == str(CACHE_VERSION):
+		response.headers['Cache-Control'] = 'public, max-age=31536000, immutable' # the version changes on every start
+	elif response.mimetype == 'text/html' or request.path.startswith('/static/'):
 		response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
 		response.headers['Pragma'] = 'no-cache'
 		response.headers['Expires'] = '0'
@@ -674,8 +693,6 @@ def state():
 	room, game, slot = get_ctx()
 	if game is None:
 		return jsonify({'error': 'invalid_room'}), 404
-	check_speed_timeout(room)
-	maybe_run_ai(room)
 	touch_room(room)
 	is_spectator = slot == SPECTATOR_SLOT
 	no_moves = False
@@ -715,7 +732,6 @@ def state():
 		'user_ids': user_ids,
 		'colors': room['colors'],
 		'chat': room['chat'],
-		'chat_seq': room['chat_seq'],
 		'speed_mode': bool(game.get('speed_mode')),
 		'challenge_mode': bool(game.get('challenge_mode')),
 		'transparent_mode': bool(game.get('transparent_mode')),
@@ -729,22 +745,18 @@ def state():
 		'final_summary': game['final_summary'],
 		'bag_count': len(game['bag']),
 		'unseen_letters': unseen_counts(game, slot),
-		'first_move': game['first_move'],
 		'last_words': game['last_words'],
 		'last_score': game['last_score'],
 		'last_player': game['last_player'],
 		'last_action': game['last_action'],
 		'last_definitions': game['last_definitions'],
 		'last_placements': game['last_placements'],
-		'last_word_cells': game['last_word_cells'],
-		'consecutive_passes': game['consecutive_passes'],
 		'game_over': game['game_over'],
 		'game_result': game['game_result'],
 		'vs_computer': bool(game.get('vs_computer')),
 		'ai_difficulty': game.get('ai_difficulty', 50),
 		'ai_style': game.get('ai_style', 'score'),
 		'ai_thinking': ai_thinking,
-		'ai_play_after': game.get('ai_play_after', 0),
 		'no_moves': no_moves,
 		'forfeited_slots': game.get('forfeited_slots', []) or [],
 		'rematch_declined_by': room.get('rematch_declined_by'),
@@ -1029,7 +1041,6 @@ def challenge():
 		game['last_player'] = slot
 		game['last_definitions'] = []
 		game['last_placements'] = []
-		game['last_word_cells'] = []
 		game['last_play_undo'] = None
 		result = 'won'
 	else:

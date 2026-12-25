@@ -102,10 +102,12 @@ Everything the server runs lives in `scrabble/`:
 | `game.py`     | Game rules: new games, placement checks, turns, speed timer, computer turns |
 | `move_gen.py` | Move finder, scoring and word extraction                                    |
 | `boards.py`   | Classic board and the random board generator                                |
+| `progress.py` | XP, levels and unlockable tile styles                                       |
 | `storage.py`  | SQLite storage for rooms and stats, daily backups                           |
 | `auth.py`     | Accounts, sessions and captcha                                              |
+| `arcade.py`   | Client for the optional acid-arcade-db accounts                             |
 | `words.py`    | Word list loading and definitions                                           |
-| `static/`     | `script.js` and `style.css`                                                 |
+| `static/`     | `script.js`, `style.css`, `tiles.css` *(tile styles)* and the icons         |
 | `templates/`  | `index.html`                                                                |
 | `words/`      | The NWL2023 word list                                                       |
 

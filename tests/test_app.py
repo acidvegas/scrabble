@@ -422,6 +422,33 @@ class TestApp(unittest.TestCase):
 		self.assertTrue(self.call(f'/room_exists/{a["room_id"]}')[0]['exists'])
 
 
+	def test_timers(self):
+		'''Speed turns run out and the computer plays without anyone asking for /state.'''
+
+		room, a, b = self.pair(speed=True)
+		room['game']['turn_deadline'] = time.time() - 1
+		with mock.patch.object(server, 'notify_room') as notify:
+			server.run_timers()
+			notify.assert_any_call(a['room_id'])
+		self.assertEqual((room['game']['current'], room['game']['missed_turns']), (1, [1, 0]))
+		self.assertGreater(room['game']['turn_deadline'], time.time() + 50)
+		solo, _ = self.call('/create_room', {'name': 'X', 'vs_computer': True})
+		game    = server.rooms[solo['room_id']]['game']
+		self.call('/pass', solo)
+		self.assertEqual(game['current'], 1)
+		game['ai_play_after'] = 0
+		server.run_timers()
+		self.assertEqual(game['current'], 0)
+
+
+	def test_static_cache(self):
+		'''Only static files asked for with the current version are cached, pages never are.'''
+
+		self.assertIn('immutable', self.client.get(f'/static/script.js?v={server.CACHE_VERSION}', buffered=True).headers['Cache-Control'])
+		for path in ('/static/script.js', '/static/script.js?v=1', '/', '/abcd'):
+			self.assertIn('no-store', self.client.get(path, buffered=True).headers['Cache-Control'], path)
+
+
 	def test_security_headers(self):
 		'''Every reply carries the security headers, and the policy has no avatar host in standalone mode.'''
 
@@ -550,6 +577,7 @@ class TestArcade(unittest.TestCase):
 		room   = server.rooms[a['room_id']]
 		self.assertEqual(self.call('/pass', {'room_id': a['room_id'], 'player_token': a['player_token']})[1], 200)
 		room['game']['ai_play_after'] = 0
+		server.run_timers()
 		s, _ = self.call(f'/state?room_id={a["room_id"]}', player_token=a["player_token"])
 		self.assertEqual(s['current'], 0)
 		self.call('/forfeit', {'room_id': a['room_id'], 'player_token': a['player_token']})

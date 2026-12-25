@@ -1,6 +1,7 @@
 # scrabble - Developed by acidvegas in Python (https://github.com/acidvegas)
 # game.py
 
+import functools
 import random
 import time
 
@@ -24,6 +25,7 @@ def touch_room(room):
 
 
 def check_speed_timeout(room):
+	"""Skip the turns whose Speed deadline has passed. Returns True if any did."""
 	game = room['game']
 	if not game.get('speed_mode'):
 		return
@@ -36,7 +38,9 @@ def check_speed_timeout(room):
 	deadline = game.get('turn_deadline')
 	if not deadline:
 		return
+	timed_out = False
 	while time.time() >= deadline and not game['game_over']:
+		timed_out = True
 		current = game['current']
 		game['moves'][current] += 1
 		game['missed_turns'][current] += 1
@@ -51,6 +55,7 @@ def check_speed_timeout(room):
 		advance_turn(game)
 		game['turn_deadline'] = time.time() + SPEED_TURN_SECONDS
 		deadline = game['turn_deadline']
+	return timed_out
 
 
 def after_action_speed(room, acted_slot):
@@ -248,7 +253,6 @@ def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 		'last_action': None,
 		'last_definitions': [],
 		'last_placements': [],
-		'last_word_cells': [],
 		'last_play_undo': None,
 		'consecutive_passes': 0,
 		'started_at': None,
@@ -358,10 +362,13 @@ def player_has_moves(game, slot):
 	rack = game['racks'][slot]
 	if not rack:
 		return False
-	return move_gen.has_any_move(
-		game['board'], rack, game['bonus_board'], game['blanks'],
-		WORD_TRIE, DICTIONARY, first_move=game['first_move'],
-	)
+	return position_has_moves(tuple(map(tuple, game['board'])), tuple(rack), tuple(map(tuple, game['bonus_board'])), tuple(map(tuple, game['blanks'])), game['first_move'])
+
+
+@functools.lru_cache(maxsize=512)
+def position_has_moves(board, rack, bonus_board, blanks, first_move):
+	"""The search behind player_has_moves, remembered because every /state on a player's turn asks about the same position."""
+	return move_gen.has_any_move([list(row) for row in board], rack, bonus_board, blanks, WORD_TRIE, DICTIONARY, first_move=first_move)
 
 
 def rack_value(rack):
@@ -397,7 +404,6 @@ def set_last_action(game, slot, action):
 	game['last_action'] = action
 	game['last_definitions'] = []
 	game['last_placements'] = []
-	game['last_word_cells'] = []
 	game['last_play_undo'] = None
 
 
@@ -485,7 +491,6 @@ def apply_play(room, slot, placements):
 	game['last_action'] = 'play'
 	game['last_definitions'] = [] if challenge_mode else [{'word': w, 'entry': fetch_definition(w)} for w in word_list]
 	game['last_placements'] = [{'row': p['row'], 'col': p['col']} for p in placements]
-	game['last_word_cells'] = [{'row': r, 'col': c} for r, c in {(r, c) for _w, cells in words for r, c, _l, _new in cells}]
 	game['moves'][slot] += 1
 	bag_before_refill = list(game['bag'])
 	refill_rack(game, slot)

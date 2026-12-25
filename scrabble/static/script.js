@@ -27,7 +27,6 @@ const state = {
 	scores: [0, 0],
 	current: 0,
 	bagCount: 100,
-	firstMove: true,
 	pending: [],
 	swapMode: false,
 	swapSelection: new Set(),
@@ -48,7 +47,6 @@ const state = {
 	names: ['P1', 'P2'],
 	lastAction: null,
 	chat: [],
-	chatSeq: 0,
 	lastSeenChatId: 0,
 	lastNotifiedChatId: 0,
 	unreadChat: 0,
@@ -1345,7 +1343,6 @@ async function loadState(preservePending) {
 	state.lastAction = s.last_action || null;
 	state.gameOver = !!s.game_over;
 	state.gameResult = s.game_result || null;
-	state.consecutivePasses = s.consecutive_passes || 0;
 	state.mode = s.mode || 'classic';
 	state.speedMode = !!s.speed_mode;
 	state.challengeMode = !!s.challenge_mode;
@@ -1353,7 +1350,6 @@ async function loadState(preservePending) {
 	state.aiDifficulty = s.ai_difficulty || 50;
 	state.aiStyle = s.ai_style || 'score';
 	state.aiThinking = !!s.ai_thinking;
-	state.aiPlayAfter = s.ai_play_after || 0;
 	state.noMoves = !!s.no_moves;
 	state.forfeitedSlots = s.forfeited_slots || [];
 	state.rematchDeclinedBy = (s.rematch_declined_by != null) ? s.rematch_declined_by : null;
@@ -1376,7 +1372,6 @@ async function loadState(preservePending) {
 	state.styles = s.styles || [];
 	state.levels = s.levels || [];
 	state.progress = s.progress || null;
-	state.chatSeq = s.chat_seq || 0;
 	state.finalSummary = s.final_summary || null;
 	if (!state.finalSummary) state.endgameShown = false;
 	const serverParty = s.party_played_at || 0;
@@ -1393,13 +1388,11 @@ async function loadState(preservePending) {
 		document.documentElement.style.setProperty('--my-tile-color', state.colors[state.mySlot]);
 	}
 	state.bagCount = s.bag_count;
-	state.firstMove = s.first_move;
 	state.lastPlayer = s.last_player;
 	state.lastWords = s.last_words || [];
 	state.lastScore = s.last_score || 0;
 	state.lastDefinitions = s.last_definitions || [];
 	state.lastPlacements = s.last_placements || [];
-	state.lastWordCells = s.last_word_cells || [];
 	if (!preservePending) {
 		state.pending = [];
 		state.preview = null;
@@ -2743,6 +2736,7 @@ function showEndGame() {
 	const reasonMap = {
 		tiles_out: 'Tiles exhausted',
 		passes: 'Everyone passed twice in a row',
+		no_moves: 'Nobody can make a word',
 		timeout: '24h inactivity',
 		inactive: '3 missed turns in a row',
 		turn_limit: '5 turns each — final score',
@@ -3103,11 +3097,10 @@ async function readEvents(stream) {
 				for (;;) {
 					const { value, done } = await reader.read();
 					if (done) break;
+					markSse(); // the server sends at least a ping every 10 seconds
 					const events = (buffer + value).split('\n\n');
 					buffer = events.pop();
 					for (const e of events) {
-						if (!e.startsWith('event: ')) continue; // padding, retry and pings
-						markSse();
 						if (e.startsWith('event: state')) safeRefresh();
 					}
 				}
@@ -3128,7 +3121,7 @@ function startPolling() {
 	pollTimer = setInterval(async () => {
 		if (pendingRefresh) { await safeRefresh(); return; }
 		const stale = lastSseAt && (Date.now() - lastSseAt > 20000);
-		if (sseConnected && !stale && !state.vsComputer) return;
+		if (sseConnected && !stale) return;
 		await safeRefresh();
 	}, 1000);
 }
