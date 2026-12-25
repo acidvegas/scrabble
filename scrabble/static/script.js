@@ -751,7 +751,7 @@ function renderRack() {
 }
 
 function renderScores() {
-	const nAll = Math.max(2, Math.min(4, state.maxPlayers || (state.scores ? state.scores.length : 2)));
+	const nAll = Math.max(1, Math.min(4, state.maxPlayers || (state.scores ? state.scores.length : 2)));
 	const forfeited = new Set(state.forfeitedSlots || []);
 	const activeSlots = [];
 	for (let i = 0; i < nAll; i++) if (!forfeited.has(i)) activeSlots.push(i);
@@ -768,7 +768,7 @@ function renderScores() {
 		const lvlHtml = lvl ? `<span class="lvl-badge" title="Level ${lvl}">${lvl}</span>` : '';
 		const labelHtml = `<span class="player-label" id="name-label-${i}"${state.userIds[i] ? ` data-profile="${escapeHtml(name)}"` : ''}>${avatarHtml(state.userIds[i])}${escapeHtml(name)}${lvlHtml}</span>`;
 		const scoreHtml = `<span class="player-score" id="score-val-${i}">${sc}</span>`;
-		const innerOrder = (idx === activeSlots.length - 1) ? `${scoreHtml}${labelHtml}` : `${labelHtml}${scoreHtml}`;
+		const innerOrder = (idx > 0 && idx === activeSlots.length - 1) ? `${scoreHtml}${labelHtml}` : `${labelHtml}${scoreHtml}`;
 		html += `<div class="score-half p${i}${isActive ? ' active' : ''}" id="score-tag-p${i}" style="flex-basis:${pct}%">${innerOrder}</div>`;
 	});
 	bar.innerHTML = html;
@@ -1431,6 +1431,7 @@ async function loadState(preservePending) {
 	state.gameOver = !!s.game_over;
 	state.gameResult = s.game_result || null;
 	state.mode = s.mode || 'classic';
+	state.solo = s.solo || null;
 	state.speedMode = !!s.speed_mode;
 	state.challengeMode = !!s.challenge_mode;
 	state.vsComputer = !!s.vs_computer;
@@ -1570,7 +1571,7 @@ function updateRematchStatus() {
 	const btn = document.getElementById('btn-rematch');
 	const declineBtn = document.getElementById('btn-rematch-decline');
 	if (!status || !btn) return;
-	const closed = (state.forfeitedSlots || []).length > 0; // the forfeiter can never accept, so a rematch can't happen
+	const closed = state.solo === 'daily' || (state.forfeitedSlots || []).length > 0; // the forfeiter can never accept, so a rematch can't happen
 	btn.style.display = closed ? 'none' : ''; // .btn sets display: flex, so the hidden class has no effect here
 	if (closed) {
 		status.textContent = '';
@@ -1652,7 +1653,7 @@ function renderModeInfo() {
 	if (!el) return;
 	const chips = [];
 	const modeName = (state.mode || 'classic').toUpperCase();
-	chips.push(`<span class="mode-chip mode-chip-base">${modeName}</span>`);
+	chips.push(state.solo ? `<span class="mode-chip mode-chip-solo">${SOLO[state.solo].title}</span>` : `<span class="mode-chip mode-chip-base">${modeName}</span>`);
 	if (state.vsComputer) {
 		const label = state.aiStyle === 'stacker' ? 'VS STACKER' : `VS CPU · DIFF ${state.aiDifficulty}`;
 		chips.push(`<span class="mode-chip mode-chip-ai">${label}</span>`);
@@ -1675,6 +1676,8 @@ function renderTurnState() {
 	renderModeInfo();
 	renderNoMovesBanner();
 	document.body.classList.toggle('challenge-mode', !!state.challengeMode);
+	document.body.classList.toggle('is-solo', !!state.solo);
+	document.body.classList.toggle('is-daily', state.solo === 'daily');
 	const hintBtn = document.getElementById('btn-menu-hint');
 	if (hintBtn) {
 		const t = state.hintTokens || 0;
@@ -1698,7 +1701,7 @@ function renderTurnState() {
 		const need = (state.maxPlayers || 2) - (state.scores ? state.scores.filter((_, i) => state.names[i]).length : 1);
 		label = state.maxPlayers > 2 ? `Waiting for ${need} more player${need === 1 ? '' : 's'}…` : 'Waiting for opponent…';
 	} else if (state.current === state.mySlot) {
-		label = 'Your turn';
+		label = { daily: 'Make your one play', attack: `${state.bagCount} tiles left in the bag` }[state.solo] || 'Your turn';
 		cls = 'turn-indicator your-turn';
 		notMyTurn = false;
 	} else {
@@ -2078,7 +2081,7 @@ if (btnMenuLobby) {
 }
 
 document.getElementById('btn-menu-forfeit').addEventListener('click', async () => {
-	if (!confirm('Leave this game? If it is still active, your opponent wins.')) return;
+	if (!confirm({ daily: 'Leave the puzzle? You can start it again today if you have not played.', attack: 'End this run? The score you have so far counts.' }[state.solo] || 'Leave this game? If it is still active, your opponent wins.')) return;
 	menuOverlay.classList.add('hidden');
 	try {
 		await fetch('/forfeit', {
@@ -2743,11 +2746,87 @@ document.getElementById('btn-create-room').addEventListener('click', async () =>
 		announce(landingError.textContent);
 		return;
 	}
+	await enterRoom(data);
+});
+
+async function enterRoom(data) {
+	clearMessage();
 	saveCreds(data.room_id, data.player_token);
 	history.replaceState(null, '', '/' + data.room_id);
 	hideAllRoomOverlays();
 	await loadState();
 	startRealtime();
+}
+
+// Daily puzzle and score attack: rules, leaderboards and the button that starts one
+const SOLO = {
+	daily: { title: 'Daily Puzzle', intro: 'Everyone gets the same board and rack. You have one play, scored against the best one possible.' },
+	attack: { title: 'Score Attack', intro: 'Play the whole bag alone and score as much as you can. No hints. Passing twice in a row ends the run.' },
+};
+const soloOverlay = document.getElementById('solo-overlay');
+const soloPlay = document.getElementById('btn-solo-play');
+const soloError = document.getElementById('solo-error');
+let soloKind = 'daily';
+
+function soloRows(rows, value) {
+	if (!rows.length) return '<div class="lb-empty">No scores yet</div>';
+	return rows.map((r, i) => `<div class="lb-row"><span class="lb-player">${i + 1}. ${avatarHtml(r.user_id)}<button type="button" class="link-name" data-profile="${escapeHtml(r.player)}">${escapeHtml(r.player)}</button></span><span class="lb-score">${value(r)}</span></div>`).join('');
+}
+
+async function openSolo(kind) {
+	soloKind = kind;
+	const content = document.getElementById('solo-content');
+	document.getElementById('solo-title').textContent = SOLO[kind].title;
+	document.getElementById('solo-intro').textContent = SOLO[kind].intro;
+	content.innerHTML = '';
+	soloError.textContent = '';
+	const guest = !state.authToken;
+	soloPlay.classList.remove('hidden');
+	soloPlay.textContent = kind === 'daily' && guest ? 'Sign in to play' : 'Play';
+	soloOverlay.classList.remove('hidden');
+	try {
+		const r = await fetch(`/solo/${kind}`, { headers: guest ? {} : { 'X-Auth-Token': state.authToken } });
+		const d = await r.json();
+		if (!r.ok) { soloError.textContent = d.error || 'Failed'; return; }
+		if (kind === 'attack') {
+			content.innerHTML = (d.best ? section('Your best', `<div class="lb-total">${d.best}</div>`) : '')
+				+ section('This week', soloRows(d.week, x => x.score)) + section('All time', soloRows(d.all, x => x.score))
+				+ (guest ? '<div class="lb-meta">Sign in to get on the board</div>' : '');
+			return;
+		}
+		if (d.played) {
+			soloPlay.classList.add('hidden');
+			content.innerHTML = section('Your play today', `<div class="lb-total">${d.played.percent}%</div><div class="lb-row"><span class="lb-meta">You scored ${d.played.score}</span><span class="lb-meta">Best: ${escapeHtml(d.played.best.words.join(', '))} for ${d.played.best.score}</span></div>`);
+		}
+		const next = `${Math.floor(d.next_in / 3600)}h ${Math.floor(d.next_in % 3600 / 60)}m`;
+		content.innerHTML += section(`Today · ${d.count} played`, soloRows(d.top, x => `${x.percent}%`))
+			+ `<div class="lb-row"><span class="lb-meta">${guest ? '' : `Streak: ${d.streak} day${d.streak === 1 ? '' : 's'}`}</span><span class="lb-meta">Next puzzle in ${next}</span></div>`;
+	} catch (e) { soloError.textContent = 'Network error'; }
+}
+
+document.querySelectorAll('[data-solo]').forEach(btn => btn.addEventListener('click', () => openSolo(btn.dataset.solo)));
+document.getElementById('btn-solo-close').addEventListener('click', () => soloOverlay.classList.add('hidden'));
+soloPlay.addEventListener('click', async () => {
+	if (soloKind === 'daily' && !state.authToken) {
+		soloOverlay.classList.add('hidden');
+		document.getElementById('btn-show-auth').click();
+		return;
+	}
+	const name = requireLandingName();
+	if (!name) { soloError.textContent = landingError.textContent; return; }
+	soloPlay.disabled = true;
+	try {
+		const r = await fetch(`/solo/${soloKind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, auth_token: state.authToken || '' }) });
+		const d = await r.json();
+		if (r.ok) {
+			soloOverlay.classList.add('hidden');
+			await enterRoom(d);
+		} else {
+			soloError.textContent = d.error || 'Could not start';
+			announce(soloError.textContent);
+		}
+	} catch (e) { soloError.textContent = 'Network error'; }
+	soloPlay.disabled = false;
 });
 
 async function joinByRoomId(rid, name) {
@@ -2950,11 +3029,25 @@ function showEndGame() {
 		if (state.mySlot !== null) title = f.winner === state.mySlot ? 'You won!' : 'You lost';
 		winnerLine = `<div class="endgame-winner">${escapeHtml(winName)} wins</div>`;
 	}
+	const solo = f.solo;
+	const soloRow = (label, value) => `<div class="endgame-row"><span class="lbl">${label}</span><span class="val">${value}</span></div>`;
+	let soloHtml = '';
+	if (solo) {
+		title = SOLO[state.solo].title;
+		winnerLine = `<div class="endgame-winner">${solo.percent === undefined ? `${f.scores[0]} points` : `${solo.percent}% of the best play`}</div>`;
+		if (solo.new_best) winnerLine += '<div class="endgame-winner">New personal best!</div>';
+		else if (state.solo === 'attack' && solo.best) soloHtml = soloRow('Your best', solo.best);
+		if (solo.percent !== undefined) {
+			soloHtml = soloRow('Best play', `${escapeHtml(solo.best.words.join(', '))} for ${solo.best.score}`) + soloRow('Streak', `${solo.streak} day${solo.streak === 1 ? '' : 's'}`)
+				+ '<button type="button" class="auth-link" id="btn-best-play">Show it on the board</button>';
+		}
+	}
 	endgameTitle.textContent = title;
 	const reasonMap = {
+		daily: 'Puzzle played',
 		tiles_out: 'Tiles exhausted',
-		passes: 'Everyone passed twice in a row',
-		no_moves: 'Nobody can make a word',
+		passes: state.solo ? 'Passed twice in a row' : 'Everyone passed twice in a row',
+		no_moves: state.solo ? 'No words left to make' : 'Nobody can make a word',
 		timeout: '24h inactivity',
 		inactive: '3 missed turns in a row',
 		turn_limit: '5 turns each — final score',
@@ -2977,9 +3070,24 @@ function showEndGame() {
 	rowList.push(`<div class="endgame-row"><span class="lbl">Duration</span><span class="val">${fmtDuration(f.duration_seconds)}</span></div>`);
 	rowList.push(`<div class="endgame-row"><span class="lbl">Ended by</span><span class="val">${reasonText}</span></div>`);
 	const rows = rowList.join('');
-	endgameBody.innerHTML = winnerLine + rows + progressHtml(state.progress);
+	endgameBody.innerHTML = winnerLine + rows + soloHtml + progressHtml(state.progress);
+	const bestBtn = document.getElementById('btn-best-play');
+	if (bestBtn) bestBtn.addEventListener('click', () => showBestPlay(solo.best));
 	endgameOverlay.classList.remove('hidden');
 	updateRematchStatus();
+}
+
+// Swap the player's daily puzzle play on the board for the best one
+function showBestPlay(best) {
+	for (const p of state.lastPlacements) state.board[p.row][p.col] = '';
+	for (const p of best.placements) {
+		state.board[p.row][p.col] = p.letter;
+		state.tileOwners[p.row][p.col] = state.mySlot;
+	}
+	state.lastPlacements = best.placements;
+	endgameOverlay.classList.add('hidden');
+	renderBoard();
+	showMessage(`Best play: ${best.words.join(', ')} for ${best.score}`, 'success');
 }
 
 function swatchHtml(style, letter) {
@@ -3251,7 +3359,7 @@ function renderBag() {
 		</div>
 	`).join('');
 	const total = Object.values(counts).reduce((a, b) => a + b, 0);
-	bagTotal.textContent = `${total} unseen tile${total === 1 ? '' : 's'} (${state.isSpectator ? 'bag + all racks' : "bag + other players' racks"})`;
+	bagTotal.textContent = `${total} unseen tile${total === 1 ? '' : 's'} (${state.solo ? 'all in the bag' : state.isSpectator ? 'bag + all racks' : "bag + other players' racks"})`;
 }
 
 const btnMenuBag = document.getElementById('btn-menu-bag');

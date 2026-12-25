@@ -23,6 +23,7 @@ import auth
 import game
 import move_gen
 import progress
+import solo
 import storage
 import words
 
@@ -901,6 +902,66 @@ class TestProgress(unittest.TestCase):
 		view = self.client.get('/auth/progress', headers=hdr).get_json()
 		self.assertEqual((view['style'], view['total']), ('mint', 113))
 		self.assertIn(uid, [r['user_id'] for r in self.client.get('/leaderboard').get_json()['top_levels']])
+
+	def signed_up(self, name: str) -> dict:
+		'''Create an account and return its request headers.'''
+
+		cap = self.client.get('/auth/captcha').get_json()
+		tok = self.client.post('/auth/signup', json={'username': name, 'password': 'hunter22x', 'captcha_id': cap['captcha_id'], 'captcha_answer': auth.CAPTCHAS[cap['captcha_id']][0]}).get_json()['auth_token']
+		return {'X-Auth-Token': tok}
+
+
+	def test_daily_puzzle(self):
+		'''Everyone gets the same puzzle and one play, scored against the best play, which stays hidden until then.'''
+
+		server.rooms.clear()
+		hdr, other = self.signed_up('puzzler'), self.signed_up('puzzler2')
+		self.assertEqual(self.client.post('/solo/daily', json={}).status_code, 401)
+		self.assertEqual(self.client.post('/solo/nope', json={}, headers=hdr).status_code, 404)
+		seat  = self.client.post('/solo/daily', json={}, headers=hdr).get_json()
+		again = self.client.post('/solo/daily', json={}, headers=hdr).get_json()
+		self.assertEqual(seat['room_id'], again['room_id'])
+		rival = self.client.post('/solo/daily', json={}, headers=other).get_json()
+		get   = lambda s: self.client.get(f'/state?room_id={s["room_id"]}', headers={'X-Player-Token': s['player_token']}).get_json()
+		view  = get(seat)
+		self.assertEqual((view['board'], view['rack']), (get(rival)['board'], get(rival)['rack']))
+		self.assertEqual((view['solo'], view['max_players'], view['game_over'], view['no_moves']), ('daily', 1, False, False))
+		self.assertNotIn('played', self.client.get('/solo/daily', headers=hdr).get_json())
+		self.assertEqual(self.client.post('/watch_room', json={'room_id': seat['room_id'], 'name': 'W'}).status_code, 403)
+		for path in ('/pass', '/swap', '/hint'):
+			self.assertEqual(self.client.post(path, json={**seat, 'tiles': ['A']}).status_code, 403, path)
+		best  = solo.puzzle(solo.today())['best']
+		reply = self.client.post('/submit', json={**seat, 'placements': best['placements']})
+		self.assertEqual((reply.status_code, reply.get_json()['score']), (200, best['score']))
+		done  = get(seat)['final_summary']['solo']
+		self.assertEqual((done['percent'], done['streak'], done['best']['words']), (100, 1, best['words']))
+		self.assertEqual(self.client.post('/rematch', json=seat).status_code, 403)
+		self.assertEqual(self.client.post('/solo/daily', json={}, headers=hdr).status_code, 409)
+		board = self.client.get('/solo/daily', headers=other).get_json()
+		self.assertEqual((board['top'][0]['player'], board['top'][0]['percent'], board['count'], board['streak']), ('puzzler', 100, 1, 0))
+		self.assertNotIn('played', board)
+		stats = self.client.get('/auth/stats', headers=hdr).get_json()
+		self.assertEqual((stats['games_played'], stats['total_plays']), (0, 0))
+
+
+	def test_score_attack(self):
+		'''Two passes in a row end a run, guests are not ranked, and only a higher score replaces a player's best.'''
+
+		server.rooms.clear()
+		hdr = self.signed_up('attacker')
+		self.assertEqual(self.client.post('/solo/attack', json={'name': 'ATTACKER'}).status_code, 409)
+		for who, score, best in (({}, 900, None), (hdr, 300, 300), (hdr, 200, 300), (hdr, 400, 400)):
+			seat = self.client.post('/solo/attack', json={'name': 'GUESTX'}, headers=who).get_json()
+			room = server.rooms[seat['room_id']]
+			room['game']['scores'][0] = score
+			for _ in range(2):
+				self.assertEqual(self.client.post('/pass', json=seat).status_code, 200)
+			self.assertEqual((room['game']['final_summary']['reason'], room['game']['final_summary']['solo']['best']), ('passes', best))
+		view = self.client.get('/solo/attack', headers=hdr).get_json()
+		self.assertEqual(([(r['player'], r['score']) for r in view['week']], view['week'], view['best']), ([('attacker', 400)], view['all'], 400))
+		self.assertEqual(self.client.post('/rematch', json=seat).status_code, 200)
+		self.assertEqual((server.rooms[seat['room_id']]['game']['solo'], len(server.rooms[seat['room_id']]['game']['bag'])), ('attack', 93))
+
 
 	def human_game(self, uids: list, ips: list, plays: int = 4, reason: str = 'tiles_out', **game_kw) -> list:
 		'''Finish a game between two people after so many plays each. Returns the XP each seat earned, None when it did not count.'''

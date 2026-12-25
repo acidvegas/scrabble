@@ -53,6 +53,8 @@ Players create a room and share its 4-character code. Words are checked against 
 | Transparent | Other players can see the tiles you are placing before you submit                                      |
 | AI          | Play against the computer at difficulty 1-100, or as "Stacker", which goes for the most words per play |
 
+- **Daily puzzle**: one play on the same board and rack as everyone else, scored as a percentage of the best play possible, which is shown afterward. Needs an account, and keeps a streak and a leaderboard. A new one starts at midnight UTC.
+- **Score attack**: play a whole bag alone for the highest score, with weekly and all-time leaderboards
 - Optional accounts *(username, password and a captcha)* track wins, streaks, best plays and most-played words
 - Account names are reserved, so guests can't pose as a registered player
 - Failed logins are limited per account and per IP, and the captcha is drawn as paths so its answer is not in the markup
@@ -109,6 +111,7 @@ Everything the server runs lives in `scrabble/`:
 | `move_gen.py` | Move finder, scoring and word extraction                                    |
 | `boards.py`   | Classic board and the random board generator                                |
 | `progress.py` | XP, levels, tile styles, board themes, titles and badges                    |
+| `solo.py`     | Daily puzzle, score attack and their leaderboards                           |
 | `storage.py`  | SQLite storage for rooms and stats, daily backups                           |
 | `auth.py`     | Accounts, sessions and captcha                                              |
 | `arcade.py`   | Client for the optional acid-arcade-db accounts                             |
@@ -127,7 +130,7 @@ All data is written to the directory in `SCRABBLE_DATA_DIR`. It defaults to `dat
 | `rooms.sqlite` | Active rooms, so games survive a restart              |
 | `backups/`     | Daily copies of both databases, kept for 7 days       |
 
-Rooms with no activity for 24 hours are removed. The server holds at most 100 rooms at a time. One IP address can have at most 5 unfinished rooms and 20 open event streams at once.
+Rooms with no activity for 24 hours are removed, and finished solo games after an hour. The server holds at most 100 rooms at a time. One IP address can have at most 5 unfinished rooms and 20 open event streams at once.
 
 ## acid-arcade-db
 

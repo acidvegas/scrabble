@@ -160,6 +160,10 @@
 			<div class="landing-buttons">
 				<button class="btn btn-ready" id="btn-create-room">Create Room</button>
 				<button class="btn btn-ready landing-join" id="btn-show-join">Join Room</button>
+				<div class="solo-buttons">
+					<button class="btn btn-ready solo-daily" data-solo="daily">Daily Puzzle</button>
+					<button class="btn btn-ready solo-attack" data-solo="attack">Score Attack</button>
+				</div>
 				<button class="btn btn-cancel" id="btn-show-leaderboard">Leaderboard</button>
 			</div>
 			<div id="active-rooms" class="active-rooms hidden"></div>
@@ -322,6 +326,19 @@
 			<h2>Leaderboard</h2>
 			<div id="leaderboard-content"></div>
 			<button class="btn btn-cancel" id="btn-leaderboard-close">Close</button>
+		</div>
+	</div>
+
+	<div id="solo-overlay" class="overlay hidden">
+		<div class="overlay-box solo-box">
+			<h2 id="solo-title"></h2>
+			<p id="solo-intro"></p>
+			<div id="solo-content"></div>
+			<div id="solo-error" class="join-error"></div>
+			<div class="landing-buttons">
+				<button class="btn btn-ready" id="btn-solo-play">Play</button>
+				<button class="btn btn-cancel" id="btn-solo-close">Close</button>
+			</div>
 		</div>
 	</div>
 

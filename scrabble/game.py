@@ -7,7 +7,8 @@ import time
 
 import move_gen
 import progress
-from boards import make_bonus_board
+import solo as solo_modes
+from boards import TILE_DISTRIBUTION, make_bonus_board
 from storage import record_game_end, record_play_metrics
 from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 
@@ -120,6 +121,9 @@ def finalize_game(room, reason, forced_winner=None):
 		'ended_at': int(game['ended_at']),
 		'duration_seconds': duration,
 	}
+	if game.get('solo'): # no wins, stats or XP from playing alone
+		game['final_summary']['solo'] = solo_modes.record(room)
+		return
 	try:
 		record_game_end(room, reason)
 	except Exception as e:
@@ -195,11 +199,6 @@ def get_ai_slot(game):
 	return slot
 
 
-TILE_DISTRIBUTION = {
-	'A':9,'B':2,'C':2,'D':4,'E':12,'F':2,'G':3,'H':2,'I':9,'J':1,
-	'K':1,'L':4,'M':2,'N':6,'O':8,'P':2,'Q':1,'R':6,'S':4,'T':6,
-	'U':4,'V':2,'W':2,'X':1,'Y':2,'Z':1,'_':2,
-}
 TILE_PALETTE = [
 	'#ffe49f',
 	'#ffd0d8',
@@ -218,8 +217,8 @@ def pick_color_set(n):
 
 
 def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, transparent_mode=False,
-			 vs_computer=False, ai_difficulty=50, ai_style='score'):
-	max_players = max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, int(max_players or 2)))
+			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None):
+	max_players = 1 if solo else max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, int(max_players or 2)))
 	bag = []
 	for letter, count in TILE_DISTRIBUTION.items():
 		bag.extend([letter] * count)
@@ -227,6 +226,7 @@ def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 	racks = [[bag.pop() for _ in range(7)] for _ in range(max_players)]
 	return {
 		'mode': mode if mode in ('classic', 'random') else 'classic',
+		'solo': solo,
 		'speed_mode': bool(speed),
 		'challenge_mode': bool(challenge_mode),
 		'transparent_mode': bool(transparent_mode),
@@ -293,15 +293,15 @@ def clean_name(raw):
 
 
 def new_room(mode='classic', speed=False, max_players=2, challenge_mode=False, transparent_mode=False,
-			 vs_computer=False, ai_difficulty=50, ai_style='score'):
+			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None):
 	if vs_computer:
 		challenge_mode = False
 		transparent_mode = False
-	max_players = max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, int(max_players or 2)))
+	max_players = 1 if solo else max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, int(max_players or 2)))
 	now = time.time()
 	return {
 		'game': new_game(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode, transparent_mode=transparent_mode,
-						 vs_computer=vs_computer, ai_difficulty=ai_difficulty, ai_style=ai_style),
+						 vs_computer=vs_computer, ai_difficulty=ai_difficulty, ai_style=ai_style, solo=solo),
 		'players': {},
 		'names': [''] * max_players,
 		'user_ids': [None] * max_players,
@@ -309,6 +309,7 @@ def new_room(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 		'chat': [],
 		'chat_seq': 0,
 		'mode': mode,
+		'solo': solo,
 		'speed': speed,
 		'challenge_mode': bool(challenge_mode),
 		'transparent_mode': bool(transparent_mode),
@@ -507,7 +508,7 @@ def apply_play(room, slot, placements):
 	all_valid = all(check_dictionary(w) for w in word_list)
 	progress.note_play(game, slot, placements, words, score, all_valid)
 	record_held_play(game)
-	if all_valid: # an unchallenged bluff scores in the game but never counts toward records or stats
+	if all_valid and not game.get('solo'): # an unchallenged bluff scores in the game but never counts toward records or stats
 		game['held_play'] = {'words': word_list, 'player_name': room['names'][slot] or f'P{slot + 1}', 'score': score, 'room_id': room.get('_rid'), 'mode': game.get('mode', 'classic'), 'user_id': user_ids[slot] if slot < len(user_ids) else None}
 	if not challenge_mode:
 		record_held_play(game)
@@ -518,7 +519,9 @@ def apply_play(room, slot, placements):
 def end_turn(room, slot):
 	"""Finish the game if it's over, otherwise pass the turn on."""
 	game = room['game']
-	if not game['racks'][slot] and not game['bag']:
+	if game.get('solo') == 'daily':
+		finalize_game(room, 'daily')
+	elif not game['racks'][slot] and not game['bag']:
 		for i in range(game.get('max_players', 2)):
 			if i != slot:
 				penalty = rack_value(game['racks'][i])

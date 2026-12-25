@@ -17,6 +17,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import arcade
 import move_gen
 import progress
+import solo
 from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username, name_taken
 from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, touch_room, unseen_counts, highest_active_other
 from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, delete_user, get_hint_tokens, hash_token, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
@@ -34,6 +35,7 @@ ROOMS_LOCK = threading.RLock()
 MAX_ROOMS = 100
 MAX_ROOMS_PER_IP = 5 # open (not game over) rooms one IP may have created at once
 ROOM_TIMEOUT_SECONDS = 24 * 60 * 60
+SOLO_KEEP_SECONDS = 60 * 60 # finished solo rooms go sooner, nobody is coming back for a rematch
 CHAT_MAX = 100
 CHAT_TEXT_MAX = 100
 CHAT_RATE_WINDOW = 1.0
@@ -47,7 +49,7 @@ MAX_SPECTATORS_PER_IP = 10 # watchers one IP keeps per room, its oldest is dropp
 
 def reap_old_rooms():
 	now = time.time()
-	stale = [rid for rid, room in rooms.items() if now - room.get('last_activity', room.get('created_at', now)) > ROOM_TIMEOUT_SECONDS]
+	stale = [rid for rid, room in rooms.items() if now - room.get('last_activity', room.get('created_at', now)) > (SOLO_KEEP_SECONDS if room['game'].get('solo') and room['game']['game_over'] else ROOM_TIMEOUT_SECONDS)]
 	if not stale:
 		return
 	for rid in stale:
@@ -79,6 +81,7 @@ def save_rooms():
 
 init_db()
 progress.init_db()
+solo.init_db()
 rooms = load_rooms()
 reap_old_rooms()
 atexit.register(save_rooms)
@@ -484,16 +487,41 @@ def note_seat_ip(room: dict, slot: int):
 	room.setdefault('seat_ips', [None] * room.get('max_players', 2))[slot] = request.remote_addr
 
 
+def room_limits():
+	'''Drop stale rooms, then return an error response when the server or this IP has no space for another one.'''
+
+	reap_old_rooms()
+	if len(rooms) >= MAX_ROOMS:
+		return jsonify({'error': f'Server full (max {MAX_ROOMS} concurrent rooms). Try again later.'}), 503
+	if sum(1 for r in rooms.values() if r.get('creator_ip') == request.remote_addr and not r['game']['game_over']) >= MAX_ROOMS_PER_IP:
+		return jsonify({'error': f'you already have {MAX_ROOMS_PER_IP} open rooms, finish or leave one first'}), 429
+	return None
+
+
+def open_room(room: dict, user_id: int, name: str) -> tuple:
+	'''Add a new room with its creator in the first seat. Returns (room id, player token).'''
+
+	rid   = make_room_id()
+	token = secrets.token_urlsafe(16)
+	rooms[rid] = room
+	room.update({'_rid': rid, 'creator_ip': request.remote_addr})
+	room['players'][token] = 0
+	note_seat_ip(room, 0)
+	if user_id is not None:
+		name = get_username(user_id) or name
+		room['user_ids'][0] = user_id
+		seat_profile(room, 0, user_id)
+	room['names'][0] = name
+	return rid, token
+
+
 @app.route('/create_room', methods=['POST'])
 @user_first
 @rooms_locked
 def create_room():
-	reap_old_rooms()
-	if len(rooms) >= MAX_ROOMS:
-		return jsonify({'error': f'Server full (max {MAX_ROOMS} concurrent rooms). Try again later.'}), 503
-	ip = request.remote_addr
-	if sum(1 for r in rooms.values() if r.get('creator_ip') == ip and not r['game']['game_over']) >= MAX_ROOMS_PER_IP:
-		return jsonify({'error': f'you already have {MAX_ROOMS_PER_IP} open rooms, finish or leave one first'}), 429
+	full = room_limits()
+	if full:
+		return full
 	data = request.get_json(silent=True) or {}
 	user_id = g.user_id
 	name = clean_name(data.get('name')) or 'P1'
@@ -519,22 +547,9 @@ def create_room():
 	except (OverflowError, TypeError, ValueError):
 		max_players = 2
 	max_players = max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, max_players))
-	rid = make_room_id()
-	rooms[rid] = new_room(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode,
+	rid, token = open_room(new_room(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode,
 						   transparent_mode=transparent_mode, vs_computer=vs_computer, ai_difficulty=ai_difficulty,
-						   ai_style=ai_style)
-	rooms[rid]['_rid'] = rid
-	rooms[rid]['creator_ip'] = ip
-	token = secrets.token_urlsafe(16)
-	rooms[rid]['players'][token] = 0
-	note_seat_ip(rooms[rid], 0)
-	if user_id is not None:
-		uname = get_username(user_id)
-		if uname:
-			name = uname
-		rooms[rid]['user_ids'][0] = user_id
-		seat_profile(rooms[rid], 0, user_id)
-	rooms[rid]['names'][0] = name
+						   ai_style=ai_style), user_id, name)
 	if vs_computer:
 		ai_slot = get_ai_slot(rooms[rid]['game'])
 		rooms[rid]['players'][AI_TOKEN] = ai_slot
@@ -609,6 +624,51 @@ def join_room():
 	return jsonify({'room_id': rid, 'player_token': token, 'player_slot': slot, 'max_players': max_players})
 
 
+@app.route('/solo/<kind>', methods=['GET'])
+def solo_info(kind):
+	'''Leaderboards of a solo mode and the signed in player's own results.'''
+
+	if kind not in solo.KINDS:
+		return jsonify({'error': 'Not found'}), 404
+	return jsonify(solo.info(kind, get_request_user_id()))
+
+
+@app.route('/solo/<kind>', methods=['POST'])
+@user_first
+def solo_start(kind):
+	'''Start the daily puzzle or a score attack run, or return to the one the player has open.'''
+
+	if kind not in solo.KINDS:
+		return jsonify({'error': 'Not found'}), 404
+	day = solo.today()
+	if kind == 'daily':
+		if g.user_id is None:
+			return jsonify({'error': 'Sign in to play the daily puzzle'}), 401
+		if solo.played_daily(g.user_id, day):
+			return jsonify({'error': 'You already played today, come back tomorrow'}), 409
+		setup = solo.daily_game(day) # before taking ROOMS_LOCK, because the first player of the day waits for the puzzle to be made
+	with ROOMS_LOCK:
+		mine = next((rid for rid, r in rooms.items() if r['game'].get('solo') == kind and not r['game']['game_over'] and r['game'].get('day', day) == day and g.user_id is not None and g.user_id in r['user_ids']), None)
+		if mine:
+			token = secrets.token_urlsafe(16)
+			rooms[mine]['players'][token] = 0
+			save_room(mine, rooms[mine])
+			return jsonify({'room_id': mine, 'player_token': token})
+		full = room_limits()
+		if full:
+			return full
+		name = clean_name((request.get_json(silent=True) or {}).get('name')) or 'P1'
+		if g.user_id is None and name_taken(name):
+			return jsonify({'error': NAME_TAKEN}), 409
+		room = new_room(solo=kind)
+		room['game']['started_at'] = time.time()
+		if kind == 'daily':
+			room['game'].update(setup)
+		rid, token = open_room(room, g.user_id, name)
+		save_room(rid, room)
+	return jsonify({'room_id': rid, 'player_token': token})
+
+
 @app.route('/share_pending', methods=['POST'])
 @rooms_locked
 def share_pending():
@@ -662,6 +722,8 @@ def watch_room():
 	if name_taken(raw_name):
 		return jsonify({'error': NAME_TAKEN}), 409
 	room = rooms[rid]
+	if room['game'].get('solo'):
+		return jsonify({'error': 'Solo games can\'t be watched'}), 403
 	room.setdefault('spectators', {})
 	ips = room.setdefault('spectator_ips', {})
 	ip = request.remote_addr
@@ -723,7 +785,7 @@ def state():
 			max_players_local = game.get('max_players', 2)
 			others_stuck = all(not player_has_moves(game, i) for i in range(max_players_local) if i != slot)
 			if others_stuck:
-				for i in range(max_players_local):
+				for i in range(max_players_local if not game.get('solo') else 0):
 					game['scores'][i] -= rack_value(game['racks'][i])
 				finalize_game(room, 'no_moves')
 				save_room(room.get('_rid'), room)
@@ -739,6 +801,7 @@ def state():
 		'tile_owners': game['tile_owners'],
 		'bonus': game['bonus_board'],
 		'mode': game.get('mode', 'classic'),
+		'solo': game.get('solo'),
 		'rack': [] if is_spectator else game['racks'][slot],
 		'scores': game['scores'],
 		'moves': game['moves'],
@@ -906,6 +969,8 @@ def hint():
 		return jsonify({'error': 'Game over'}), 403
 	if slot == SPECTATOR_SLOT:
 		return jsonify({'error': 'Spectators cannot use hints'}), 403
+	if game.get('solo'):
+		return jsonify({'error': 'No hints in solo modes'}), 403
 	if slot != game['current']:
 		return jsonify({'error': 'Not your turn'}), 403
 	user_ids = room.get('user_ids') or []
@@ -953,6 +1018,8 @@ def pass_turn():
 		return jsonify({'error': 'Not your turn'}), 403
 	if len(filled_slots(room)) < game.get('max_players', 2):
 		return jsonify({'error': 'Waiting for all players to join'}), 403
+	if game.get('solo') == 'daily':
+		return jsonify({'error': 'The daily puzzle is one play'}), 403
 	acted = game['current']
 	game['consecutive_passes'] += 1
 	game['moves'][acted] += 1
@@ -980,6 +1047,8 @@ def swap():
 		return jsonify({'error': 'Not your turn'}), 403
 	if len(filled_slots(room)) < game.get('max_players', 2):
 		return jsonify({'error': 'Waiting for all players to join'}), 403
+	if game.get('solo') == 'daily':
+		return jsonify({'error': 'The daily puzzle is one play'}), 403
 	if len(game['bag']) < 7:
 		return jsonify({'error': 'Cannot swap: fewer than 7 tiles left in bag'}), 400
 	data = request.get_json(silent=True) or {}
@@ -1096,6 +1165,8 @@ def rematch():
 		return jsonify({'error': 'spectator'}), 403
 	if not game['game_over']:
 		return jsonify({'error': 'Game still in progress'}), 400
+	if game.get('solo') == 'daily':
+		return jsonify({'error': 'The daily puzzle is one play'}), 403
 	if game.get('forfeited_slots'):
 		return jsonify({'error': 'Rematch unavailable, a player forfeited'}), 400
 	max_players = room.get('max_players', 2)
@@ -1128,7 +1199,7 @@ def rematch():
 		ai_style = room.get('ai_style', 'score')
 		room['game'] = new_game(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode,
 								 transparent_mode=transparent_mode, vs_computer=vs_computer, ai_difficulty=ai_difficulty,
-								 ai_style=ai_style)
+								 ai_style=ai_style, solo=room.get('solo'))
 		room['game']['started_at'] = time.time()
 		if speed:
 			room['game']['turn_deadline'] = time.time() + SPEED_TURN_SECONDS

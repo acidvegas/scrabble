@@ -784,6 +784,12 @@ input:focus-visible,
 	font-size: 16px;
 }
 
+.solo-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.landing-buttons .solo-buttons .btn { padding: 12px 8px; font-size: 15px; }
+.solo-daily { background: linear-gradient(135deg, #c47aff, #8a4dff); }
+.solo-attack { background: linear-gradient(135deg, #ffae41, #e0632d); }
+.solo-box { width: 420px; }
+
 .landing-join {
 	background: linear-gradient(135deg, #7aa6ff, #4d7eff);
 }
@@ -942,6 +948,7 @@ body.is-spectator.challenge-mode #btn-menu-challenge { display: none !important;
 .mode-chip-speed { background: linear-gradient(135deg, #ffae41, #d97b1c); }
 .mode-chip-transparent { background: linear-gradient(135deg, #7da0ff, #4670d9); }
 .mode-chip-plays { background: linear-gradient(135deg, #4dd17a, #1f9c4a); }
+.mode-chip-solo { background: linear-gradient(135deg, #c47aff, #8a4dff); }
 .mode-chip-ai { background: linear-gradient(135deg, #b07dff, #6e3bd9); }
 
 .no-moves-banner {
@@ -1081,7 +1088,7 @@ body.is-spectator.challenge-mode #btn-menu-challenge { display: none !important;
 	justify-content: center;
 	gap: 8px;
 }
-.auth-status .auth-link {
+.auth-link {
 	background: none;
 	border: 1px solid rgba(255, 255, 255, 0.15);
 	color: #b07dff;
@@ -1091,7 +1098,7 @@ body.is-spectator.challenge-mode #btn-menu-challenge { display: none !important;
 	font-size: 11px;
 	cursor: pointer;
 }
-.auth-status .auth-link:hover { background: rgba(176, 125, 255, 0.12); }
+.auth-link:hover { background: rgba(176, 125, 255, 0.12); }
 .auth-status .auth-link.hidden { display: none; }
 .auth-status a.auth-link { text-decoration: none; }
 
@@ -1676,7 +1683,19 @@ html.party-mode {
 
 body.join-via-url .mode-picker,
 body.join-via-url #btn-show-join,
+body.join-via-url .solo-buttons,
 body.join-via-url #btn-show-leaderboard { display: none; }
+
+#btn-best-play { margin-top: 12px; }
+
+body.is-solo #btn-menu-chat,
+body.is-solo #btn-menu-hint,
+body.is-solo #hint-star,
+body.is-solo #chat-body,
+body.is-solo #side-right h2:nth-of-type(2),
+body.is-daily #btn-menu-bag,
+body.is-daily #btn-menu-swap,
+body.is-daily #btn-menu-pass { display: none; }
 
 body.is-spectator #rack,
 body.is-spectator #btn-submit,

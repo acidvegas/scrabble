@@ -213,7 +213,7 @@ def delete_user(user_id: int):
 
 	with DB_LOCK:
 		with db_connect() as c:
-			for table, col in (('sessions', 'user_id'), ('user_word_counts', 'user_id'), ('user_stats', 'user_id'), ('user_progress', 'user_id'), ('user_ai_words', 'user_id'), ('users', 'id')):
+			for table, col in (('sessions', 'user_id'), ('user_word_counts', 'user_id'), ('user_stats', 'user_id'), ('user_progress', 'user_id'), ('user_ai_words', 'user_id'), ('daily_scores', 'user_id'), ('attack_scores', 'user_id'), ('users', 'id')):
 				c.execute(f'DELETE FROM {table} WHERE {col}=?', (user_id,))
 			for row in c.execute("SELECT key, value FROM meta WHERE key LIKE 'top\\_%' ESCAPE '\\' OR key LIKE 'longest\\_%' ESCAPE '\\'").fetchall():
 				record = json.loads(row['value'])

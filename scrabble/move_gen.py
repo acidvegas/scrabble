@@ -449,19 +449,20 @@ def _record_move(placements, board, blanks_board, bonus_board, horizontal,
 
 
 def generate_moves(board, rack, bonus_board, blanks_board, trie, dictionary_set,
-				   first_move=False, only_check_exists=False):
+				   first_move=False, only_check_exists=False, seconds=None):
 	"""Generate every legal move for the given rack on the given board.
 
 	Returns a list of dicts with keys: placements, score, words, horizontal.
 	If only_check_exists=True, returns as soon as one move is found.
-	A full search stops after SEARCH_SECONDS (racks with two blanks can take several seconds) and returns what it found;
+	A full search stops after that many seconds, SEARCH_SECONDS by default (racks with two blanks can take several seconds) and returns what it found;
 	only_check_exists has no time limit, since it ends at the first move and a wrong "no moves" could end the game.
 	"""
+	seconds = seconds or SEARCH_SECONDS
 	results = _Results()
 	start = time.monotonic()
 	# Horizontal
 	if not only_check_exists:
-		results.deadline = start + SEARCH_SECONDS / 2
+		results.deadline = start + seconds / 2
 	try:
 		_gen_for_direction(board, list(rack), bonus_board, blanks_board, trie, dictionary_set,
 						   first_move, True, results, only_check_exists)
@@ -471,7 +472,7 @@ def generate_moves(board, rack, bonus_board, blanks_board, trie, dictionary_set,
 		return list(results)
 	# Vertical (same anchors logic but with stepping down)
 	if not only_check_exists:
-		results.deadline = start + SEARCH_SECONDS
+		results.deadline = start + seconds
 	try:
 		_gen_for_direction(board, list(rack), bonus_board, blanks_board, trie, dictionary_set,
 						   first_move, False, results, only_check_exists)
