@@ -10,7 +10,7 @@ import time
 from flask import request
 
 import arcade
-from storage import DB_LOCK, db_connect, hash_token
+from storage import DB_LOCK, db_connect, delete_user, hash_token
 
 
 CAPTCHA_TTL = 300
@@ -95,10 +95,9 @@ def arcade_sync(since: float) -> float:
 			for user in data.get('changed', []):
 				arcade_free_username(c, user['username'], user['user_id'])
 				c.execute('UPDATE users SET username=? WHERE id=?', (user['username'], user['user_id']))
-			for user_id in data.get('deleted', []):
-				for table, col in (('sessions', 'user_id'), ('user_word_counts', 'user_id'), ('user_stats', 'user_id'), ('user_progress', 'user_id'), ('user_ai_words', 'user_id'), ('users', 'id')):
-					c.execute(f'DELETE FROM {table} WHERE {col}=?', (user_id,))
 			c.commit()
+	for user_id in data.get('deleted', []):
+		delete_user(user_id)
 	return data['now']
 
 

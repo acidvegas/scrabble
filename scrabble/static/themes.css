@@ -1,0 +1,19 @@
+/* scrabble - Developed by acidvegas in Python (https://github.com/acidvegas) */
+/* themes.css: board themes unlocked by level. The theme-* classes draw the previews in the profile */
+
+:root, .theme-classic                        { --page: #1a1a2e; --board: #d6c39a; --square: #fff8e7; --tw: #ff5e5e; --dw: #ffb1d1; --tl: #4a8fff; --dl: #a1cfff; --star: #ffa500; }
+html[data-theme="slate"], .theme-slate       { --page: #1c232b; --board: #59636f; --square: #dfe4ea; --tw: #c94f4f; --dw: #d99aa5; --tl: #41729f; --dl: #a9c6de; --star: #e0a030; }
+html[data-theme="forest"], .theme-forest     { --page: #13261a; --board: #4d6b3c; --square: #ecf2df; --tw: #b5482f; --dw: #d9a05b; --tl: #2f7d4f; --dl: #a8d8a0; --star: #d9a520; }
+html[data-theme="ocean"], .theme-ocean       { --page: #0b2236; --board: #1f5f7f; --square: #dff3f7; --tw: #ff6f61; --dw: #ffb3a3; --tl: #0b6fa4; --dl: #86d4e6; --star: #ffb52e; }
+html[data-theme="sakura"], .theme-sakura     { --page: #2e1626; --board: #d98fae; --square: #fff1f5; --tw: #c9315f; --dw: #f7a1bd; --tl: #7a6bc4; --dl: #cfc4f2; --star: #e8894a; }
+html[data-theme="desert"], .theme-desert     { --page: #2e1c10; --board: #b07a45; --square: #fbecd2; --tw: #b83a1e; --dw: #e8976a; --tl: #2a8a86; --dl: #a5dcd2; --star: #e09a10; }
+html[data-theme="midnight"], .theme-midnight { --page: #0a0e22; --board: #0f1530; --square: #2a335c; --tw: #c0396b; --dw: #8a4f8f; --tl: #3d6be0; --dl: #8fb4f5; --star: #d9b23c; }
+html[data-theme="arctic"], .theme-arctic     { --page: #10283a; --board: #9cc3d9; --square: #f6fcff; --tw: #3a5fb0; --dw: #8ea8e0; --tl: #1f93b5; --dl: #b5ecf5; --star: #6f8fe8; }
+html[data-theme="terminal"], .theme-terminal { --page: #021006; --board: #020a04; --square: #0c2413; --tw: #b3261e; --dw: #8f6a12; --tl: #0e7a34; --dl: #5fe08a; --star: #2fae5a; }
+html[data-theme="royal"], .theme-royal       { --page: #1c0d30; --board: #c9a24b; --square: #3b2260; --tw: #b0203f; --dw: #c2578f; --tl: #4f46c8; --dl: #b3a6f5; --star: #d99a1c; }
+html[data-theme="volcano"], .theme-volcano   { --page: #240a06; --board: #140808; --square: #3a2422; --tw: #e0341a; --dw: #d9762b; --tl: #7a4bb0; --dl: #e0b0a0; --star: #f0a020; }
+html[data-theme="neon"], .theme-neon         { --page: #14001f; --board: #ff2fd0; --square: #1a0f2e; --tw: #f0145a; --dw: #a020f0; --tl: #1450f0; --dl: #20e6f0; --star: #e0b000; }
+html[data-theme="gold"], .theme-gold         { --page: #241a04; --board: linear-gradient(135deg, #fff0a8, #c9962c 35%, #ffe07a 60%, #a8741a); --square: #221c12; --tw: #a8231a; --dw: #b8732a; --tl: #2c5a8c; --dl: #d9c48a; --star: #d9a520; }
+
+.theme-swatch { display: grid; grid-template-columns: repeat(3, 10px); gap: 2px; padding: 4px; border-radius: 6px; background: var(--board); }
+.theme-swatch i { height: 10px; border-radius: 2px; background: var(--square); }

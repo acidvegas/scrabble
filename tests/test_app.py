@@ -332,6 +332,31 @@ class TestApp(unittest.TestCase):
 		self.assertIn('data-arcade-public-url=""', self.client.get('/').get_data(as_text=True))
 
 
+	def test_password_and_delete(self):
+		'''Changing the password signs out other sessions, and deleting the account removes its rows, records and seats.'''
+
+		cap, _ = self.call('/auth/captcha')
+		first  = self.call('/auth/signup', {'username': 'leaver', 'password': 'hunter22x', 'captcha_id': cap['captcha_id'], 'captcha_answer': auth.CAPTCHAS[cap['captcha_id']][0]})[0]['auth_token']
+		uid    = self.call('/auth/me', auth_token=first)[0]['user']['user_id']
+		self.assertEqual(self.call('/auth/password', {'password': 'hunter22x', 'new_password': 'another33y'})[1], 401)
+		self.assertEqual(self.call('/auth/password', {'password': 'nope', 'new_password': 'another33y'}, first)[1], 403)
+		self.assertEqual(self.call('/auth/password', {'password': 'hunter22x', 'new_password': 'short'}, first)[1], 400)
+		data, status = self.call('/auth/password', {'password': 'hunter22x', 'new_password': 'another33y'}, first)
+		self.assertEqual(status, 200)
+		self.assertIsNone(self.call('/auth/me', auth_token=first)[0]['user'])
+		tok  = data['auth_token']
+		seat = self.call('/create_room', {'name': 'X'}, tok)[0]
+		self.assertEqual(self.state(seat)['names'][0], 'leaver')
+		storage.meta_set('top_play_random', {'words': ['QI'], 'player': 'leaver', 'user_id': uid, 'score': 11, 'room_id': 'x', 'at': 0})
+		self.assertEqual(self.call('/auth/delete', {'password': 'hunter22x'}, tok)[1], 403)
+		self.assertEqual(self.call('/auth/delete', {'password': 'another33y'}, tok)[1], 200)
+		self.assertIsNone(self.call('/auth/me', auth_token=tok)[0]['user'])
+		self.assertEqual(self.call('/auth/stats?username=leaver')[1], 404)
+		self.assertIsNone(self.call('/leaderboard')[0]['random']['top_play'])
+		view = self.state(seat)
+		self.assertEqual((view['names'][0], view['user_ids'][0]), ('P1', None))
+
+
 	def test_standalone_captcha_limits(self):
 		'''The captcha SVG has no text, the store keeps at most CAPTCHA_MAX, and the 31st captcha a minute from one IP is refused.'''
 
@@ -705,8 +730,7 @@ class TestArcade(unittest.TestCase):
 		with storage.db_connect() as c:
 			for table in ('user_stats', 'user_progress', 'user_ai_words'):
 				self.assertIsNone(c.execute(f'SELECT * FROM {table} WHERE user_id=1002').fetchone(), table)
-		top = self.call('/leaderboard')[0]['classic']['top_play']
-		self.assertEqual((top['player'], top['user_id']), ('arcadebob', None))
+		self.assertIsNone(self.call('/leaderboard')[0]['classic']['top_play'])
 
 
 	def test_play_record_event(self):
@@ -800,7 +824,7 @@ class TestProgress(unittest.TestCase):
 		'''Finish a 1-on-1 game for uid in seat 0, after recording plays [(placements, words, score)] for that seat.'''
 
 		room = game.new_room(vs_computer=vs_computer, ai_difficulty=difficulty, **room_kw)
-		room.update({'_rid': 'prog', 'user_ids': [uid, None]})
+		room.update({'_rid': 'prog', 'user_ids': [uid] + [None] * (room['game']['max_players'] - 1)})
 		g = room['game']
 		for placements, word_list, score in plays or []:
 			g['scores'][0] += score
@@ -821,7 +845,7 @@ class TestProgress(unittest.TestCase):
 
 
 	def test_unlocks_and_streaks(self):
-		'''A win unlocks its styles once, a forfeit gives no XP and ends streaks, and abandoned or human games count for nothing.'''
+		'''A win unlocks its styles once, a forfeit gives no XP and ends streaks, and abandoned games and games with guests on an unknown IP count for nothing.'''
 
 		bingo = ([{'row': 7, 'col': c, 'letter': ch, 'blank': False} for c, ch in enumerate('QUIZZED')], [('QUIZZED', [(7, c, ch, True) for c, ch in enumerate('QUIZZED')])], 120)
 		room = self.ended(9101, 'tiles_out', [420, 300], plays=[bingo])
@@ -877,6 +901,61 @@ class TestProgress(unittest.TestCase):
 		view = self.client.get('/auth/progress', headers=hdr).get_json()
 		self.assertEqual((view['style'], view['total']), ('mint', 113))
 		self.assertIn(uid, [r['user_id'] for r in self.client.get('/leaderboard').get_json()['top_levels']])
+
+	def human_game(self, uids: list, ips: list, plays: int = 4, reason: str = 'tiles_out', **game_kw) -> list:
+		'''Finish a game between two people after so many plays each. Returns the XP each seat earned, None when it did not count.'''
+
+		room = game.new_room()
+		room.update({'_rid': 'prog', 'user_ids': uids, 'seat_ips': ips})
+		g = room['game']
+		for slot in (0, 1):
+			for _ in range(plays):
+				g['scores'][slot] += 20 + slot
+				progress.note_play(g, slot, [{'row': 7, 'col': 7, 'letter': 'A'}], [('AA', [(7, 7, 'A', True)])], 20 + slot, True)
+		g['moves'] = [plays, plays]
+		g.update(game_kw)
+		game.finalize_game(room, reason)
+		return [(g.get('progress', {}).get(str(slot)) or {}).get('xp') for slot in (0, 1)]
+
+
+	def test_human_games(self):
+		'''Games between people pay XP, except on one IP, past 3 a day with the same person, when too short, or for whoever quit.'''
+
+		self.assertEqual(self.human_game([9201, 9202], ['1.1.1.1', '1.1.1.1']), [None, None])
+		self.assertEqual(self.human_game([9201, 9202], ['1.1.1.1', '2.2.2.2'], plays=3), [None, None])
+		for _ in range(3):
+			a, b = self.human_game([9201, 9202], ['1.1.1.1', '2.2.2.2'])
+			self.assertTrue(0 < a < b)
+		self.assertEqual(self.human_game([9201, 9202], ['1.1.1.1', '2.2.2.2']), [None, None])
+		self.assertEqual(self.human_game([9201, None], ['1.1.1.1', '2.2.2.2']), [None, None]) # signing out does not reset the limit
+		a, b = self.human_game([9203, 9202], ['3.3.3.3', '2.2.2.2'], reason='forfeit', forfeited_slots=[1])
+		self.assertTrue(a and b is None)
+		view = progress.player_view(9202)
+		self.assertEqual(next(t for t in view['titles'] if t['id'] == 'rival')['progress'], [3, 5])
+
+
+	def test_bluffs_count_nothing(self):
+		'''An invalid play leaves no trace in the unlock tracking.'''
+
+		room = game.new_room()
+		progress.note_play(room['game'], 0, [{'row': 7, 'col': 7, 'letter': 'Z'}], [('ZZZ', [(7, 7, 'Z', True)])], 90, False)
+		self.assertEqual(progress.track(room['game'], 0), {})
+
+
+	def test_looks(self):
+		'''Only unlocked themes, titles and up to 3 badges can be picked.'''
+
+		with storage.db_connect() as c:
+			c.execute('INSERT INTO user_progress(user_id, xp, data) VALUES(9301, ?, ?)', (progress.xp_for(6), '{"words": 1000, "bingos": 10}'))
+			c.commit()
+		for kind, value, ok in (('theme', 'forest', True), ('theme', 'gold', False), ('theme', ['forest'], False), ('title', 'novice', True), ('title', 'champion', False),
+			('badges', ['words-bronze', 'words-silver', 'bingos-bronze'], True), ('badges', ['words-gold'], False), ('badges', ['words-bronze'] * 4, False), ('badges', 'words-bronze', False)):
+			self.assertEqual(progress.set_look(9301, kind, value), ok, (kind, value))
+		self.assertEqual(progress.theme_of(9301), 'forest')
+		view = progress.public_view(9301)
+		self.assertEqual((view['level'], view['title'], len(view['badges'])), (6, 'Novice', 3))
+		self.assertTrue(progress.set_look(9301, 'title', None))
+		self.assertIsNone(progress.public_view(9301)['title'])
 
 
 

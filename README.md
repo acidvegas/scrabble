@@ -57,7 +57,10 @@ Players create a room and share its 4-character code. Words are checked against 
 - Account names are reserved, so guests can't pose as a registered player
 - Failed logins are limited per account and per IP, and the captcha is drawn as paths so its answer is not in the markup
 - Signed-in players earn a hint token for every 5 wins, up to 5 tokens
-- Signed-in players level up by finishing games against the computer and unlock 113 tile styles, each with its own challenge *(difficulty, streaks, modes, big plays, comebacks and more)*
+- Signed-in players level up by finishing games and unlock 113 tile styles, each with its own challenge *(difficulty, streaks, modes, big plays, comebacks and more)*
+- 13 board themes unlocked by level, 20 titles shown in games, and 24 badges, up to 3 of them on a public profile
+- Games between people count for the first 3 a day against the same person, when both made at least 4 valid plays and are not on the same IP address
+- Change the password or delete the account from the profile. Deleting removes its stats, unlocks and leaderboard records *(backups keep them for up to 7 days)*
 - Per-room chat, move history, an unseen-tile tracker and rematches
 - Drag tiles, or play from the keyboard: click a square and type, the arrows change direction, Backspace takes a tile back, Enter plays and Esc recalls
 - Works on desktop and on phones held either way, and wide screens show history, unseen tiles and chat next to the board
@@ -91,7 +94,7 @@ The server listens on port `1337`. If `scrabble/words/nwl2023.txt` is missing, i
 
 This builds the `scrabble` image and starts a container named `scrabble`, bound to `127.0.0.1:1337` with the `scrabble_data` volume mounted at `/data`. Put a reverse proxy in front of it to serve it publicly.
 
-Behind a reverse proxy, set `SCRABBLE_TRUST_PROXY=1` when running `setup.sh` so the per-IP limits use each player's own address, and have the proxy set the `X-Forwarded-For` header *(nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`)*. Without it every player shares the proxy's address and its limits. Leave it off if players can reach the game directly, since they could then fake their address. It is always on with acid-arcade-db.
+Behind a reverse proxy, set `SCRABBLE_TRUST_PROXY=1` when running `setup.sh` so the per-IP limits and the same-IP check on XP use each player's own address, and have the proxy set the `X-Forwarded-For` header *(nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`)*. Without it every player shares the proxy's address and its limits, and games between people earn no XP. Leave it off if players can reach the game directly, since they could then fake their address. It is always on with acid-arcade-db.
 
 If the game is reachable on more than one domain, set `SCRABBLE_PUBLIC_URL` *(e.g. `https://scrabble.acid.vegas`)* to the main one. The canonical link, share cards, robots.txt and sitemap then point there instead of at whichever host the request used. `setup.sh` passes it to the container when it is set.
 
@@ -105,12 +108,12 @@ Everything the server runs lives in `scrabble/`:
 | `game.py`     | Game rules: new games, placement checks, turns, speed timer, computer turns |
 | `move_gen.py` | Move finder, scoring and word extraction                                    |
 | `boards.py`   | Classic board and the random board generator                                |
-| `progress.py` | XP, levels and unlockable tile styles                                       |
+| `progress.py` | XP, levels, tile styles, board themes, titles and badges                    |
 | `storage.py`  | SQLite storage for rooms and stats, daily backups                           |
 | `auth.py`     | Accounts, sessions and captcha                                              |
 | `arcade.py`   | Client for the optional acid-arcade-db accounts                             |
 | `words.py`    | Word list loading and definitions                                           |
-| `static/`     | `script.js`, `style.css`, `tiles.css` *(tile styles)* and the icons         |
+| `static/`     | `script.js`, `style.css`, `tiles.css`, `themes.css` and the icons           |
 | `templates/`  | `index.html`                                                                |
 | `words/`      | The NWL2023 word list                                                       |
 

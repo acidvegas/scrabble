@@ -19,7 +19,7 @@ import move_gen
 import progress
 from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username, name_taken
 from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, touch_room, unseen_counts, highest_active_other
-from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, get_hint_tokens, hash_token, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
+from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, delete_user, get_hint_tokens, hash_token, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
 from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 
 
@@ -39,7 +39,7 @@ CHAT_TEXT_MAX = 100
 CHAT_RATE_WINDOW = 1.0
 CHAT_RATE_MAX = 2
 NAME_TAKEN = 'That name belongs to an account, sign in or pick another'
-TEXT_FIELDS = ('auth_token', 'captcha_id', 'password', 'player_token', 'room_id', 'text', 'username')
+TEXT_FIELDS = ('auth_token', 'captcha_id', 'new_password', 'password', 'player_token', 'room_id', 'text', 'username')
 ROOM_TRIES = 'Too many wrong room codes, wait a minute'
 MAX_SPECTATORS = 50 # watchers kept per room, the oldest is dropped past this
 MAX_SPECTATORS_PER_IP = 10 # watchers one IP keeps per room, its oldest is dropped past this
@@ -458,12 +458,30 @@ def no_cache(response):
 
 
 def seat_profile(room: dict, slot: int, user_id: int):
-	'''Remember a seated player's tile style and level in the room, so /state needs no database lookups.'''
+	'''Remember a seated player's tile style, level and title in the room, so /state needs no database lookups.'''
 
 	n = room.get('max_players', 2)
-	style, level = progress.profile(user_id)
+	style, level, title = progress.profile(user_id)
 	room.setdefault('styles', [progress.DEFAULT_STYLE] * n)[slot] = style
 	room.setdefault('levels', [None] * n)[slot] = level
+	room.setdefault('titles', [None] * n)[slot] = title
+
+
+def refresh_seats(user_id: int):
+	'''Show a player's new look in every room they sit in. Callers hold ROOMS_LOCK.'''
+
+	for rid, room in rooms.items():
+		uids = room.get('user_ids') or []
+		if user_id in uids:
+			seat_profile(room, uids.index(user_id), user_id)
+			save_room(rid, room)
+			notify_room(rid)
+
+
+def note_seat_ip(room: dict, slot: int):
+	'''Remember where a seat plays from, because games between players on one IP earn no XP.'''
+
+	room.setdefault('seat_ips', [None] * room.get('max_players', 2))[slot] = request.remote_addr
 
 
 @app.route('/create_room', methods=['POST'])
@@ -509,6 +527,7 @@ def create_room():
 	rooms[rid]['creator_ip'] = ip
 	token = secrets.token_urlsafe(16)
 	rooms[rid]['players'][token] = 0
+	note_seat_ip(rooms[rid], 0)
 	if user_id is not None:
 		uname = get_username(user_id)
 		if uname:
@@ -554,6 +573,7 @@ def join_room():
 			if uid == user_id and i < max_players:
 				token = secrets.token_urlsafe(16)
 				room['players'][token] = i
+				note_seat_ip(room, i)
 				touch_room(room)
 				save_room(room.get('_rid'), room)
 				notify_room(room.get('_rid'))
@@ -568,6 +588,7 @@ def join_room():
 	name = raw_name or f'P{slot + 1}'
 	token = secrets.token_urlsafe(16)
 	room['players'][token] = slot
+	note_seat_ip(room, slot)
 	if user_id is not None:
 		uname = get_username(user_id)
 		if uname:
@@ -764,6 +785,7 @@ def state():
 		'hint_tokens': get_hint_tokens(uid) if uid is not None else 0,
 		'styles': room.get('styles') or [],
 		'levels': room.get('levels') or [],
+		'titles': room.get('titles') or [],
 		'progress': (game.get('progress') or {}).get(str(slot)),
 	})
 
@@ -1342,7 +1364,7 @@ def auth_me():
 	if uid is None:
 		return jsonify({'user': None})
 	name = get_username(uid)
-	resp = jsonify({'user': {'username': name, 'user_id': uid}})
+	resp = jsonify({'user': {'username': name, 'user_id': uid, 'theme': progress.theme_of(uid)}})
 	if arcade.enabled() and not request.cookies.get(arcade.COOKIE):
 		arcade.set_cookie(resp, request.host, request.headers.get('X-Auth-Token'))
 	return resp
@@ -1404,6 +1426,7 @@ def auth_stats():
 		'wins_to_next_token': max(0, WINS_PER_TOKEN - gv('wins_since_last_token')),
 		'hint_token_cap': HINT_TOKEN_CAP,
 		'top_words': [{'word': r['word'], 'count': r['count']} for r in top_words],
+		**progress.public_view(uid),
 	})
 
 
@@ -1429,13 +1452,92 @@ def auth_style():
 	sid = str((request.get_json(silent=True) or {}).get('style') or '')
 	if not progress.set_style(uid, sid):
 		return jsonify({'error': 'That style is locked'}), 403
-	for rid, room in rooms.items():
-		uids = room.get('user_ids') or []
-		if uid in uids:
-			room.setdefault('styles', [progress.DEFAULT_STYLE] * room.get('max_players', 2))[uids.index(uid)] = sid
+	refresh_seats(uid)
+	return jsonify({'ok': True, 'style': sid})
+
+
+@app.route('/auth/look', methods=['POST'])
+@user_first
+@rooms_locked
+def auth_look():
+	'''Choose an unlocked board theme or title, or the badges on the profile.'''
+
+	uid = g.user_id
+	if uid is None:
+		return jsonify({'error': 'Not authenticated'}), 401
+	data = request.get_json(silent=True) or {}
+	kind = next((k for k in ('theme', 'title', 'badges') if k in data), None)
+	if kind is None or not progress.set_look(uid, kind, data[kind]):
+		return jsonify({'error': 'That is locked'}), 403
+	if kind == 'title':
+		refresh_seats(uid)
+	return jsonify({'ok': True})
+
+
+def password_user():
+	'''The signed in user of a standalone account whose current password came with the request, as (row, None), or (None, error response). Wrong passwords count as failed logins.'''
+
+	if arcade.enabled():
+		return None, ('Not found', 404)
+	uid = get_request_user_id()
+	if uid is None:
+		return None, (jsonify({'error': 'Not authenticated'}), 401)
+	with db_connect() as c:
+		row = c.execute('SELECT id, username, password_hash FROM users WHERE id=?', (uid,)).fetchone()
+	keys = (('login', f'{row["username"].lower()}|{request.remote_addr}'), ('account', row['username'].lower()), ('ip', request.remote_addr))
+	if any(blocked(*key) for key in keys):
+		return None, (jsonify({'error': 'Too many failed logins, try again in 15 minutes'}), 429)
+	if not check_password_hash(row['password_hash'], (request.get_json(silent=True) or {}).get('password') or ''):
+		for key in keys:
+			attempt(*key)
+		return None, (jsonify({'error': 'Wrong password'}), 403)
+	return row, None
+
+
+@app.route('/auth/password', methods=['POST'])
+def auth_password():
+	'''Change the password of a standalone account and sign out its other sessions.'''
+
+	user, error = password_user()
+	if error:
+		return error
+	new = (request.get_json(silent=True) or {}).get('new_password') or ''
+	if len(new) < 6 or len(new) > 128:
+		return jsonify({'error': 'Password must be 6-128 characters'}), 400
+	pw_hash = generate_password_hash(new)
+	with DB_LOCK:
+		with db_connect() as c:
+			c.execute('UPDATE users SET password_hash=? WHERE id=?', (pw_hash, user['id']))
+			c.execute('DELETE FROM sessions WHERE user_id=?', (user['id'],))
+			c.commit()
+	return jsonify({'ok': True, 'auth_token': create_session(user['id'])})
+
+
+@app.route('/auth/delete', methods=['POST'])
+def auth_delete():
+	'''Delete a standalone account and everything it holds. Games it is sitting in go on as a guest.'''
+
+	user, error = password_user()
+	if error:
+		return error
+	with ROOMS_LOCK:
+		for rid, room in rooms.items():
+			uids   = room.get('user_ids') or []
+			quits  = room.get('quit_user_ids') or {}
+			seated = [i for i, uid in enumerate(uids) if uid == user['id']]
+			if not seated and user['id'] not in quits.values():
+				continue
+			for i in seated:
+				uids[i] = None
+				room['names'][i] = f'P{i + 1}'
+				seat_profile(room, i, None)
+			room['quit_user_ids'] = {slot: uid for slot, uid in quits.items() if uid != user['id']}
+			if (room['game'].get('held_play') or {}).get('user_id') == user['id']:
+				room['game'].pop('held_play')
 			save_room(rid, room)
 			notify_room(rid)
-	return jsonify({'ok': True, 'style': sid})
+		delete_user(user['id'])
+	return jsonify({'ok': True})
 
 
 @app.route('/auth/active_rooms', methods=['GET'])

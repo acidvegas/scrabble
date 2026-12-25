@@ -61,9 +61,7 @@
 .xp-bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin: 4px 0 2px; }
 .xp-bar > span { display: block; height: 100%; background: linear-gradient(90deg, #4dd17a, #ffd86b); }
 .xp-meta { font-size: 12px; color: #a0a0b8; }
-#style-picker { width: min(560px, 80vw); text-align: left; }
-#style-picker { width: min(560px, 80vw); text-align: left; }
-#style-picker { width: min(560px, 80vw); text-align: left; }
+#style-picker { width: min(560px, calc(92vw - 60px)); text-align: left; }
 .style-family { margin-top: 10px; }
 .style-family h4 { font-size: 13px; color: #c8c8d8; margin-bottom: 4px; }
 .style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }

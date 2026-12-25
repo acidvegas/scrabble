@@ -766,12 +766,14 @@ function renderScores() {
 		const name = state.names[i] || `P${i + 1}`;
 		const lvl = (state.levels || [])[i];
 		const lvlHtml = lvl ? `<span class="lvl-badge" title="Level ${lvl}">${lvl}</span>` : '';
-		const labelHtml = `<span class="player-label" id="name-label-${i}">${avatarHtml(state.userIds[i])}${escapeHtml(name)}${lvlHtml}</span>`;
+		const labelHtml = `<span class="player-label" id="name-label-${i}"${state.userIds[i] ? ` data-profile="${escapeHtml(name)}"` : ''}>${avatarHtml(state.userIds[i])}${escapeHtml(name)}${lvlHtml}</span>`;
 		const scoreHtml = `<span class="player-score" id="score-val-${i}">${sc}</span>`;
 		const innerOrder = (idx === activeSlots.length - 1) ? `${scoreHtml}${labelHtml}` : `${labelHtml}${scoreHtml}`;
 		html += `<div class="score-half p${i}${isActive ? ' active' : ''}" id="score-tag-p${i}" style="flex-basis:${pct}%">${innerOrder}</div>`;
 	});
 	bar.innerHTML = html;
+	const titles = activeSlots.map(i => (state.titles || [])[i] || '');
+	document.getElementById('player-titles').innerHTML = titles.some(Boolean) ? titles.map(t => `<span>${escapeHtml(t)}</span>`).join('') : '';
 }
 
 function getPoint(e) {
@@ -1456,6 +1458,7 @@ async function loadState(preservePending) {
 	state.userIds = s.user_ids || [];
 	state.styles = s.styles || [];
 	state.levels = s.levels || [];
+	state.titles = s.titles || [];
 	state.progress = s.progress || null;
 	state.finalSummary = s.final_summary || null;
 	if (!state.finalSummary) state.endgameShown = false;
@@ -2255,6 +2258,20 @@ function avatarHtml(userId) {
 	return `<img class="avatar" src="${window.ARCADE_PUBLIC_URL}/avatar/${encodeURIComponent(userId)}" alt="">`;
 }
 
+let openProfile; // set by setupAuthUI
+
+// Board theme picked in the profile, kept in this browser so it is there before the account loads
+function applyTheme(theme) {
+	if (theme && theme !== 'classic') localStorage.setItem('scrabble_theme', theme);
+	else localStorage.removeItem('scrabble_theme');
+	document.documentElement.dataset.theme = theme || 'classic';
+}
+applyTheme(localStorage.getItem('scrabble_theme'));
+
+function badgeHtml(b) {
+	return `<span class="badge badge-${b.tier}">${b.symbol}</span>`;
+}
+
 function saveAuth(token, username, userId) {
 	state.authToken = token;
 	state.authUsername = username;
@@ -2270,6 +2287,7 @@ function clearAuth() {
 	state.authUserId = null;
 	localStorage.removeItem('scrabble_auth_token');
 	localStorage.removeItem('scrabble_auth_username');
+	applyTheme(null);
 	refreshAuthStatus();
 }
 
@@ -2291,7 +2309,7 @@ function refreshAuthStatus() {
 			accountLink.classList.remove('hidden');
 		}
 		if (nameInput) {
-			nameInput.value = state.authUsername.toUpperCase().slice(0, 9);
+			nameInput.value = state.playerName = state.authUsername.toUpperCase().slice(0, 9);
 			nameInput.disabled = true;
 		}
 	} else {
@@ -2388,7 +2406,7 @@ function refreshAuthStatus() {
 			saveAuth(d.auth_token, d.username, d.user_id);
 			overlay.classList.add('hidden');
 			usernameInput.value = ''; passwordInput.value = '';
-			syncActiveRoomsFromAccount();
+			loadAccount();
 		} catch (e) {
 			errEl.textContent = 'Network error';
 		}
@@ -2416,51 +2434,146 @@ function refreshAuthStatus() {
 		try { await fetch('/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auth_token: state.authToken }) }); } catch (e) {}
 		clearAuth();
 	});
-	showProfBtn.addEventListener('click', async () => {
-		if (!state.authToken) return;
+	// Stats, title and badges of a player, plus everything there is to unlock when it is your own profile
+	openProfile = async (username) => {
+		const own = !username || username === state.authUsername;
+		if (own && !state.authToken) return;
+		profOverlay.classList.remove('hidden');
+		profUsername.textContent = username || state.authUsername;
+		profContent.textContent = 'Loading…';
 		try {
-			const r = await fetch('/auth/stats', { headers: { 'X-Auth-Token': state.authToken } });
+			const r = await fetch('/auth/stats' + (own ? '' : `?username=${encodeURIComponent(username)}`), { headers: own ? { 'X-Auth-Token': state.authToken } : {} });
 			const d = await r.json();
-			if (!r.ok) { profContent.textContent = d.error || 'Failed'; }
-			else {
-				profUsername.innerHTML = avatarHtml(d.user_id) + escapeHtml(d.username);
-				const wl = d.wins, ls = d.losses, dr = d.draws, gp = d.games_played;
-				const avg = d.total_plays > 0 ? Math.round(d.total_play_score / d.total_plays) : 0;
-				const hi = d.highest_play_words.join(', ');
-				const mp = d.most_words_play_words.join(', ');
-				const tw = d.top_words.map(w => `<div class="profile-row"><span>${w.word}</span><span>${w.count}</span></div>`).join('');
-				const streakCur = d.current_win_streak || 0;
-				const streakBest = d.longest_win_streak || 0;
-				const tokens = d.hint_tokens || 0;
-				const capT = d.hint_token_cap || 5;
-				const nextTok = d.wins_to_next_token || 0;
-				profContent.innerHTML = `
-					<div class="profile-grid">
-						<div class="profile-row"><span>Games</span><span>${gp}</span></div>
-						<div class="profile-row"><span>Wins</span><span>${wl}</span></div>
-						<div class="profile-row"><span>Losses</span><span>${ls}</span></div>
-						<div class="profile-row"><span>Draws</span><span>${dr}</span></div>
-						<div class="profile-row"><span>Current win streak</span><span>${streakCur}</span></div>
-						<div class="profile-row"><span>Longest win streak</span><span>${streakBest}</span></div>
-						<div class="profile-row"><span>Hint tokens</span><span>${tokens} / ${capT}${nextTok ? ` (${nextTok} more wins to next)` : ''}</span></div>
-						<div class="profile-row"><span>Total plays</span><span>${d.total_plays}</span></div>
-						<div class="profile-row"><span>Avg play score</span><span>${avg}</span></div>
-						<div class="profile-row"><span>Highest play</span><span>${d.highest_play_score}${hi ? ` (${hi})` : ''}</span></div>
-						<div class="profile-row"><span>Longest word</span><span>${d.longest_word || '-'}</span></div>
-						<div class="profile-row"><span>Most words/play</span><span>${d.most_words_in_play}${mp ? ` (${mp})` : ''}</span></div>
-					</div>
-					<h3 class="profile-section">Most played words</h3>
-					<div class="profile-grid">${tw || '<div class="profile-row"><span>-</span></div>'}</div>
-					<div id="style-picker"></div>
-				`;
+			if (!r.ok) { profContent.textContent = d.error || 'Failed'; return; }
+			profUsername.innerHTML = avatarHtml(d.user_id) + escapeHtml(d.username);
+			const row = (label, value) => `<div class="profile-row"><span>${label}</span><span>${value}</span></div>`;
+			const avg = d.total_plays > 0 ? Math.round(d.total_play_score / d.total_plays) : 0;
+			const hi = d.highest_play_words.join(', ');
+			const mp = d.most_words_play_words.join(', ');
+			const tw = d.top_words.map(w => row(w.word, w.count)).join('');
+			const badges = d.badges.map(b => `<span title="${escapeHtml(b.unlock)}">${badgeHtml(b)}${escapeHtml(b.name)}</span>`).join('');
+			profContent.innerHTML = `
+				<div class="profile-title">Level ${d.level}${d.title ? ` · ${escapeHtml(d.title)}` : ''}</div>
+				${badges ? `<div class="badge-row">${badges}</div>` : ''}
+				<div class="profile-grid">
+					${row('Games', d.games_played)}
+					${row('Wins', d.wins)}
+					${row('Losses', d.losses)}
+					${row('Draws', d.draws)}
+					${row('Current win streak', d.current_win_streak)}
+					${row('Longest win streak', d.longest_win_streak)}
+					${own ? row('Hint tokens', `${d.hint_tokens} / ${d.hint_token_cap}${d.wins_to_next_token ? ` (${d.wins_to_next_token} more wins to next)` : ''}`) : ''}
+					${row('Total plays', d.total_plays)}
+					${row('Avg play score', avg)}
+					${row('Highest play', `${d.highest_play_score}${hi ? ` (${hi})` : ''}`)}
+					${row('Longest word', d.longest_word || '-')}
+					${row('Most words/play', `${d.most_words_in_play}${mp ? ` (${mp})` : ''}`)}
+				</div>
+				<h3 class="profile-section">Most played words</h3>
+				<div class="profile-grid">${tw || row('-', '')}</div>
+				${own ? '<div id="style-picker"></div>' : ''}
+				${own && !window.ARCADE_PUBLIC_URL ? accountHtml : ''}
+			`;
+			if (own) {
 				renderStylePicker(document.getElementById('style-picker'));
+				setupAccountForm();
 			}
-			profOverlay.classList.remove('hidden');
-		} catch (e) { profContent.textContent = 'Network error'; profOverlay.classList.remove('hidden'); }
+		} catch (e) { profContent.textContent = 'Network error'; }
+	};
+	showProfBtn.addEventListener('click', () => openProfile());
+	document.addEventListener('click', e => {
+		const el = e.target.closest('[data-profile]');
+		if (el) openProfile(el.dataset.profile);
 	});
+
+	const accountHtml = `
+		<h3 class="profile-section">Account</h3>
+		<form class="account-form" id="account-form">
+			<input type="password" id="account-password" maxlength="128" autocomplete="current-password" placeholder="Current password" aria-label="Current password">
+			<input type="password" id="account-new-password" maxlength="128" autocomplete="new-password" placeholder="New password" aria-label="New password">
+			<button class="btn btn-ready" type="submit">Change password</button>
+			<button class="btn landing-leave" type="button" id="btn-account-delete">Delete account</button>
+			<div id="account-msg" class="join-error" role="status"></div>
+		</form>`;
+
+	function setupAccountForm() {
+		const form = document.getElementById('account-form');
+		if (!form) return;
+		const msg = document.getElementById('account-msg');
+		const password = document.getElementById('account-password');
+		const newPassword = document.getElementById('account-new-password');
+		const post = async (url, body) => {
+			try {
+				msg.classList.remove('done');
+				const r = await postJson(url, { password: password.value, ...body });
+				const d = await r.json();
+				if (!r.ok) msg.textContent = d.error || 'Failed';
+				return r.ok ? d : null;
+			} catch (e) { msg.textContent = 'Network error'; return null; }
+		};
+		form.addEventListener('submit', async e => {
+			e.preventDefault();
+			if (newPassword.value.length < 6) { msg.textContent = 'The new password must be at least 6 characters'; return; }
+			const d = await post('/auth/password', { new_password: newPassword.value });
+			if (!d) return;
+			saveAuth(d.auth_token, state.authUsername);
+			form.reset();
+			msg.classList.add('done');
+			msg.textContent = 'Password changed. Other devices are signed out.';
+		});
+		document.getElementById('btn-account-delete').addEventListener('click', async () => {
+			if (!password.value) { msg.textContent = 'Enter your current password to delete the account'; return; }
+			if (!confirm(`Delete ${state.authUsername}? Stats, levels, unlocks and leaderboard records are removed for good.`)) return;
+			if (!(await post('/auth/delete', {}))) return;
+			clearAuth();
+			profOverlay.classList.add('hidden');
+			if (state.roomId) loadState(true);
+		});
+	}
+
+	function postJson(url, body) {
+		return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': state.authToken }, body: JSON.stringify(body) });
+	}
+
 	profClose.addEventListener('click', () => profOverlay.classList.add('hidden'));
 
-	// Level, XP and the tile style picker in the stats panel
+	// Theme, title and badge pickers in the stats panel
+	function looksHtml(d) {
+		const opt = (kind, x, selected, tip, inner) => `<button type="button" class="style-opt${x.unlocked ? '' : ' locked'}${selected ? ' selected' : ''}" data-look="${kind}" data-id="${x.id}" title="${escapeHtml(tip)}">${inner}</button>`;
+		const tip = x => x.unlocked ? `${x.name}: ${x.unlock}` : `${x.name}: ${x.unlock} (${x.progress[0]}/${x.progress[1]})`;
+		const bar = x => x.unlocked ? '' : `<span class="sprog"><span style="width:${Math.round(100 * x.progress[0] / x.progress[1])}%"></span></span>`;
+		const cells = ['tw', '', 'dl', '', 'star', '', 'tl', '', 'dw'].map(v => `<i${v ? ` style="background:var(--${v})"` : ''}></i>`).join('');
+		return `
+			<h3 class="profile-section">Board themes</h3>
+			<div class="style-grid">${d.themes.map(t => opt('theme', t, t.id === d.theme, t.unlocked ? t.name : `${t.name}: reach level ${t.level}`, `<span class="theme-swatch theme-${t.id}">${cells}</span><span class="sname">${t.unlocked ? t.name : `Level ${t.level}`}</span>`)).join('')}</div>
+			<h3 class="profile-section">Title, shown in games</h3>
+			<div class="title-list">${d.titles.map(t => opt('title', t, t.id === d.title, tip(t), escapeHtml(t.name) + bar(t))).join('')}</div>
+			<h3 class="profile-section">Badges, up to 3 on your profile</h3>
+			<div class="style-grid">${d.all_badges.map(b => opt('badges', b, d.badges.includes(b.id), tip(b), `${badgeHtml(b)}<span class="sname">${escapeHtml(b.name)}</span>${bar(b)}`)).join('')}</div>
+			<div class="style-info" id="look-info">Tap one to use it or see how to unlock it</div>`;
+	}
+
+	async function pickLook(d, btn, box) {
+		const info = document.getElementById('look-info');
+		const { look: kind, id } = btn.dataset;
+		const item = { theme: d.themes, title: d.titles, badges: d.all_badges }[kind].find(x => x.id === id);
+		if (!item.unlocked) { info.textContent = btn.title; return; }
+		let value = id;
+		if (kind === 'title' && d.title === id) value = null; // tapping the current title takes it off
+		if (kind === 'badges') {
+			value = d.badges.includes(id) ? d.badges.filter(b => b !== id) : [...d.badges, id];
+			if (value.length > 3) { info.textContent = 'You can show 3 badges. Tap one to take it off first.'; return; }
+		}
+		const r = await postJson('/auth/look', { [kind]: value });
+		if (!r.ok) { info.textContent = 'Could not save that'; return; }
+		d[kind] = value;
+		if (kind === 'theme') applyTheme(value);
+		if (kind === 'title' && state.roomId) loadState(true);
+		box.querySelectorAll(`[data-look="${kind}"]`).forEach(b => b.classList.toggle('selected', kind === 'badges' ? value.includes(b.dataset.id) : b.dataset.id === value));
+		info.textContent = btn.title;
+	}
+
+	// Level, XP and everything to unlock in the stats panel
 	async function renderStylePicker(box) {
 		if (!box) return;
 		let d;
@@ -2473,7 +2586,8 @@ function refreshAuthStatus() {
 		const pct = Math.min(100, Math.round(100 * (d.xp - d.level_xp) / span));
 		let html = `<h3 class="profile-section">Level ${d.level}</h3>
 			<div class="xp-bar"><span style="width:${pct}%"></span></div>
-			<div class="xp-meta">${d.xp} / ${d.next_level_xp} XP · earn XP by finishing games against the computer</div>
+			<div class="xp-meta">${d.xp} / ${d.next_level_xp} XP · earned by finishing games, up to 3 a day against the same person</div>
+			${looksHtml(d)}
 			<h3 class="profile-section">Tile styles · ${d.unlocked_count} / ${d.total}</h3>`;
 		const families = [];
 		for (const st of d.styles) {
@@ -2493,7 +2607,8 @@ function refreshAuthStatus() {
 		html += '<div class="style-info" id="style-info">Tap a style to use it or see how to unlock it</div>';
 		box.innerHTML = html;
 		const info = document.getElementById('style-info');
-		box.querySelectorAll('.style-opt').forEach(btn => {
+		box.querySelectorAll('[data-look]').forEach(btn => btn.addEventListener('click', () => pickLook(d, btn, box)));
+		box.querySelectorAll('[data-style]').forEach(btn => {
 			btn.addEventListener('click', async () => {
 				const st = d.styles.find(x => x.id === btn.dataset.style);
 				if (btn.dataset.unlocked !== '1') {
@@ -2503,7 +2618,7 @@ function refreshAuthStatus() {
 				const r = await fetch('/auth/style', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': state.authToken }, body: JSON.stringify({ style: st.id }) });
 				if (!r.ok) { info.textContent = 'Could not change style'; return; }
 				d.style = st.id;
-				box.querySelectorAll('.style-opt').forEach(b => b.classList.toggle('selected', b === btn));
+				box.querySelectorAll('[data-style]').forEach(b => b.classList.toggle('selected', b === btn));
 				info.textContent = `Now using ${st.name}`;
 				if (state.roomId && state.playerToken) loadState(true);
 			});
@@ -2520,7 +2635,7 @@ function refreshAuthStatus() {
 			if (!r.ok) return false;
 			const d = await r.json();
 			saveAuth(d.auth_token, d.username, d.user_id);
-			syncActiveRoomsFromAccount();
+			loadAccount();
 			return true;
 		} catch (e) {
 			return false;
@@ -2528,18 +2643,21 @@ function refreshAuthStatus() {
 	}
 
 	// Verify session at startup
-	if (state.authToken) {
+	function loadAccount() {
 		fetch('/auth/me', { headers: { 'X-Auth-Token': state.authToken } })
 			.then(r => r.json())
 			.then(async d => {
 				if (d.user) {
 					saveAuth(state.authToken, d.user.username, d.user.user_id);
+					applyTheme(d.user.theme);
 					syncActiveRoomsFromAccount();
 				} else if (!window.ARCADE_PUBLIC_URL) clearAuth();
 				else if (d.user === null && !(await trySso())) clearAuth();
 			})
 			.catch(() => {});
-	} else {
+	}
+	if (state.authToken) loadAccount();
+	else {
 		refreshAuthStatus();
 		trySso();
 	}
@@ -2879,6 +2997,7 @@ function progressHtml(p) {
 		const name = (p.unlocked_names || [])[i] || sid;
 		html += `<div class="unlock-row">${swatchHtml(sid, name[0])}<span>Unlocked <b>${escapeHtml(name)}</b></span></div>`;
 	});
+	for (const x of p.extras || []) html += `<div class="unlock-row"><span>Unlocked ${x.kind} <b>${escapeHtml(x.name)}</b></span></div>`;
 	return html + '</div>';
 }
 
@@ -2984,7 +3103,7 @@ function renderLeaderboard(data) {
 	const classic = data.classic || { total_games: 0 };
 	const random = data.random || { total_games: 0 };
 	const levels = (data.top_levels || []).map((p, i) =>
-		`<div class="lb-row"><span class="lb-player">${i + 1}. ${avatarHtml(p.user_id)}${escapeHtml(p.player)}</span><span class="lb-meta">Lvl ${p.level} · ${p.xp} XP</span></div>`
+		`<div class="lb-row"><span class="lb-player">${i + 1}. ${avatarHtml(p.user_id)}<button type="button" class="link-name" data-profile="${escapeHtml(p.player)}">${escapeHtml(p.player)}</button></span><span class="lb-meta">Lvl ${p.level} · ${p.xp} XP</span></div>`
 	).join('');
 	leaderboardContent.innerHTML = `
 		${section('Top levels', levels || '<div class="lb-empty">No levels yet</div>')}

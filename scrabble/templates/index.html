@@ -37,6 +37,7 @@
 	<meta name="apple-mobile-web-app-title" content="Scrabble">
 	<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ cache_v }}">
 	<link rel="stylesheet" href="{{ url_for('static', filename='tiles.css') }}?v={{ cache_v }}">
+	<link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}?v={{ cache_v }}">
 </head>
 <body>
 	<div id="app">
@@ -57,6 +58,7 @@
 					<span class="player-label" id="name-label-1">P2</span>
 				</div>
 			</div>
+			<div class="player-titles" id="player-titles"></div>
 			<div class="score-row score-row-sub">
 				<span class="turn-indicator" id="turn-indicator"></span>
 			</div>

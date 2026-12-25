@@ -208,6 +208,23 @@ def meta_increment(key, delta=1):
 		meta_set(key, cur + delta)
 
 
+def delete_user(user_id: int):
+	'''Erase an account: its rows, the leaderboard records it holds, and its name in records held by others.'''
+
+	with DB_LOCK:
+		with db_connect() as c:
+			for table, col in (('sessions', 'user_id'), ('user_word_counts', 'user_id'), ('user_stats', 'user_id'), ('user_progress', 'user_id'), ('user_ai_words', 'user_id'), ('users', 'id')):
+				c.execute(f'DELETE FROM {table} WHERE {col}=?', (user_id,))
+			for row in c.execute("SELECT key, value FROM meta WHERE key LIKE 'top\\_%' ESCAPE '\\' OR key LIKE 'longest\\_%' ESCAPE '\\'").fetchall():
+				record = json.loads(row['value'])
+				if record.get('user_id') == user_id:
+					c.execute('DELETE FROM meta WHERE key=?', (row['key'],))
+				elif record.get('opponent_user_id') == user_id:
+					record.update({'opponent': 'Deleted player', 'opponent_user_id': None})
+					c.execute('UPDATE meta SET value=? WHERE key=?', (json.dumps(record), row['key']))
+			c.commit()
+
+
 def record_play_metrics(words, player_name, score, room_id, mode='classic', user_id=None):
 	# `words` should already be filtered to dictionary-valid words by the caller.
 	if not words:

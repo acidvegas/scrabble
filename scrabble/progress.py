@@ -1,12 +1,12 @@
 # scrabble - Developed by acidvegas in Python (https://github.com/acidvegas)
 # progress.py
 
-# Player levels and unlockable tile styles. Only finished 2-seat games between a signed in player and the computer count.
+# Player levels, tile styles, board themes, titles and badges. Finished 2-seat games against the computer count, and so do games between people, within limits.
 
 import json
 import time
 
-from storage import DB_LOCK, db_connect
+from storage import DB_LOCK, db_connect, hash_token
 
 
 FEAT_MIN_DIFF   = 30   # play feats and their lifetime counters only count against difficulty 30+
@@ -15,6 +15,11 @@ WINDOW_GAMES    = 50   # Wordsmith/Forge: average over this many straight games
 FINISHED        = ('tiles_out', 'passes', 'no_moves', 'turn_limit')
 LOSS_REASONS    = ('forfeit', 'inactive')
 DEFAULT_STYLE   = 'classic'
+DEFAULT_THEME   = 'classic'
+HUMAN_DIFF      = 50   # games between people earn XP and play feats like a computer game at this difficulty
+HUMAN_MIN_PLAYS = 4    # valid plays both sides need, or the game was too short to count
+HUMAN_DAILY     = 3    # games a day that count against the same person
+MAX_BADGES      = 3
 
 FAMILIES = ['Basics', 'Woods', 'Stone', 'Metals', 'Gems', 'Neon', 'Retro', 'Ocean', 'Nature', 'Sky', 'Space', 'Fire & Ice', 'Paper', 'Candy', 'Fabric', 'Tech', 'Art', 'Mono', 'Luxe', 'Legends']
 
@@ -181,6 +186,62 @@ STYLE_IDS = {s[0] for s in STYLES}
 assert len(STYLES) == len(STYLE_IDS) == 113
 
 
+# Board themes: (id, name, level that unlocks it). themes.css draws them, only the player who picked one sees it
+THEMES = [
+	('classic',  'Classic',  1),
+	('slate',    'Slate',    3),
+	('forest',   'Forest',   6),
+	('ocean',    'Ocean',    10),
+	('sakura',   'Sakura',   15),
+	('desert',   'Desert',   20),
+	('midnight', 'Midnight', 28),
+	('arctic',   'Arctic',   36),
+	('terminal', 'Terminal', 45),
+	('royal',    'Royal',    55),
+	('volcano',  'Volcano',  65),
+	('neon',     'Neon',     80),
+	('gold',     'Gold',     100),
+]
+
+# Titles: (id, name, unlock text, lifetime counter, amount needed)
+TITLES = [
+	('novice',          'Novice',           'Reach level 2',                             'level',         2),
+	('veteran',         'Veteran',          'Reach level 40',                            'level',         40),
+	('grandmaster',     'Grandmaster',      'Reach level 80',                            'level',         80),
+	('wordsmith',       'Wordsmith',        'Play 500 words',                            'words',         500),
+	('lexicon',         'Walking Lexicon',  'Play 1,000 distinct words',                 'distinct',      1000),
+	('bingo-hunter',    'Bingo Hunter',     '25 lifetime bingos',                        'bingos',        25),
+	('bingo-master',    'Bingo Master',     '200 lifetime bingos',                       'bingos',        200),
+	('triple-threat',   'Triple Threat',    'Cover 100 triple-word squares',             'tw',            100),
+	('junk-dealer',     'Junk Dealer',      'Play 200 words containing J, Q, X or Z',    'jqxz_words',    200),
+	('high-roller',     'High Roller',      '500,000 lifetime points',                   'lifetime',      500_000),
+	('rival',           'Rival',            'Win 5 games against people',                'human_wins',    5),
+	('champion',        'Champion',         'Win 50 games against people',               'human_wins',    50),
+	('socialite',       'Socialite',        'Finish 100 games against people',           'human_games',   100),
+	('machine-breaker', 'Machine Breaker',  'Win 10 games vs diff 90+',                  'wins90',        10),
+	('giant-slayer',    'Giant Slayer',     'Beat diff 100 ten times',                   'wins100',       10),
+	('stack-overflow',  'Stack Overflow',   'Beat Stacker 25 times',                     'stacker_wins',  25),
+	('speed-demon',     'Speed Demon',      'Win 30 Speed games (diff 50+)',             'speed_wins50',  30),
+	('chaos-agent',     'Chaos Agent',      'Win 30 Random games (diff 50+)',            'random_wins50', 30),
+	('regular',         'Regular',          'Play AI games on 30 different days',        'days',          30),
+	('collector',       'Collector',        'Unlock 50 tile styles',                     'count',         50),
+]
+
+# Badge tracks: (id, symbol, name, unlock text, lifetime counter, amounts for bronze, silver and gold)
+BADGE_TIERS  = ('bronze', 'silver', 'gold')
+BADGE_TRACKS = [
+	('words',    'W',  'Words',      'Play {:,} words',                   'words',           (100, 1000, 5000)),
+	('distinct', 'Aa', 'Vocabulary', 'Play {:,} distinct words',          'distinct',        (250, 1000, 3000)),
+	('bingos',   'B',  'Bingos',     '{:,} lifetime bingos',              'bingos',          (10, 75, 300)),
+	('triples',  '3x', 'Triples',    'Cover {:,} triple-word squares',    'tw',              (25, 150, 600)),
+	('points',   '★',  'Points',     '{:,} lifetime points',              'lifetime',        (10_000, 100_000, 400_000)),
+	('computer', '⚙',  'Computer',   'Play {:,} AI games',                'games',           (10, 150, 1000)),
+	('people',   '⚔',  'People',     'Win {:,} games against people',     'human_wins',      (1, 20, 100)),
+	('streak',   '↑',  'Streak',     'Play AI games {:,} days in a row',  'best_day_streak', (3, 10, 30)),
+]
+BADGES = [{'id': f'{tid}-{tier}', 'symbol': symbol, 'name': name, 'tier': tier, 'unlock': text.format(need), 'key': key, 'need': need} for tid, symbol, name, text, key, needs in BADGE_TRACKS for tier, need in zip(BADGE_TIERS, needs)]
+
+
 def init_db():
 	'''Create the progress tables.'''
 
@@ -198,13 +259,35 @@ def _load(c, uid: int) -> tuple:
 
 
 def profile(uid) -> tuple:
-	'''(style, level) shown for a player in a room. Players without an account get the classic look and no level.'''
+	'''(style, level, title) shown for a player in a room. Players without an account get the classic look, no level and no title.'''
 
 	if not uid:
-		return DEFAULT_STYLE, None
+		return DEFAULT_STYLE, None, None
 	with db_connect() as c:
-		xp, style, _data = _load(c, uid)
-	return style, level_for(xp)
+		xp, style, data = _load(c, uid)
+	return style, level_for(xp), title_name(data.get('title'))
+
+
+def title_name(tid: str) -> str:
+	'''The text of a title, or None.'''
+
+	return next((name for i, name, *_rest in TITLES if i == tid), None)
+
+
+def public_view(uid: int) -> dict:
+	'''What anyone may see about a player besides their stats: level, title and the badges they picked.'''
+
+	with db_connect() as c:
+		xp, _style, data = _load(c, uid)
+	return {'level': level_for(xp), 'title': title_name(data.get('title')), 'badges': [b for b in BADGES if b['id'] in data.get('badges', [])]}
+
+
+def extras(c: dict) -> list:
+	'''(kind, id, name) of every theme, title and badge these lifetime counters unlock.'''
+
+	out = [('theme', tid, name) for tid, name, level in THEMES if c.get('level', 1) >= level]
+	out += [('title', tid, name) for tid, name, _text, key, need in TITLES if c.get(key, 0) >= need]
+	return out + [('badge', b['id'], f'{b["name"]} ({b["tier"]})') for b in BADGES if c.get(b['key'], 0) >= b['need']]
 
 
 def track(game: dict, slot: int) -> dict:
@@ -224,12 +307,15 @@ def note_action(game: dict, slot: int, kind: str):
 
 
 def note_play(game: dict, slot: int, placements: list, words: list, score: int, valid: bool):
-	'''Record what a play did. words is [(word, [(r, c, letter, is_new), ...])], scores are already updated.'''
+	'''Record what a play did. words is [(word, [(r, c, letter, is_new), ...])], scores are already updated. A bluff counts for nothing.'''
 
+	if not valid:
+		return
 	t = track(game, slot)
 	bonus = game['bonus_board']
 	scores = game['scores']
 	n = game.get('max_players', 2)
+	t['points'] = t.get('points', 0) + score
 	others_before = max((scores[i] for i in range(n) if i != slot), default=0)
 	t['took_lead'] = scores[slot] - score <= others_before < scores[slot]
 	t['plays'] = t.get('plays', 0) + 1
@@ -257,9 +343,8 @@ def note_play(game: dict, slot: int, placements: list, words: list, score: int, 
 	for i in range(n): # largest deficit each seat has faced so far
 		ti = track(game, i)
 		ti['max_deficit'] = max(ti.get('max_deficit', 0), max((scores[j] for j in range(n) if j != i), default=0) - scores[i])
-	if valid:
-		t['max_words'] = max(t.get('max_words', 0), len(words))
-		t['words'] = t.get('words', []) + [w.upper() for w, _cells in words]
+	t['max_words'] = max(t.get('max_words', 0), len(words))
+	t['words'] = t.get('words', []) + [w.upper() for w, _cells in words]
 
 
 def _summary(game: dict, human: int, ai: int, reason: str, won: bool) -> dict:
@@ -294,12 +379,116 @@ def _bump_days(c: dict, today: str, yesterday: str, key_last: str, key_streak: s
 	c[key_last] = today
 
 
-def record_game(room: dict, reason: str) -> dict:
-	'''Apply a finished AI game to the human player's level and unlocks. Returns what changed, or None when the game does not count.'''
+def _count_feats(conn, uid: int, c: dict, g: dict):
+	'''Add a game's plays to the lifetime counters.'''
+
+	c['lifetime'] = c.get('lifetime', 0) + max(0, g['score'])
+	c['bingos'] = c.get('bingos', 0) + g['bingos']
+	c['tw'] = c.get('tw', 0) + g['tw']
+	c['words'] = c.get('words', 0) + len(g['words'])
+	c['jqxz_words'] = c.get('jqxz_words', 0) + sum(1 for w in g['words'] if set(w) & set('JQXZ'))
+	conn.executemany('INSERT OR IGNORE INTO user_ai_words(user_id, word) VALUES(?, ?)', [(uid, w) for w in set(g['words'])])
+
+
+def _unlock(conn, uid: int, xp: int, c: dict, g: dict) -> list:
+	'''Refresh the derived counters and unlock every style this game completes. Returns the new style ids.'''
+
+	c['distinct'] = conn.execute('SELECT COUNT(*) FROM user_ai_words WHERE user_id=?', (uid,)).fetchone()[0]
+	c['level'] = level_for(xp)
+	have = set(c.get('unlocked', [DEFAULT_STYLE])) | {DEFAULT_STYLE}
+	unlocked = []
+	changed = True
+	while changed: # a new unlock can complete Prism or Infinity
+		changed = False
+		c['count'] = len(have)
+		for sid, _name, _fam, _tier, _text, cond, _prog in STYLES:
+			if sid not in have and cond(c, g):
+				have.add(sid)
+				unlocked.append(sid)
+				changed = True
+	c['unlocked'] = sorted(have)
+	return unlocked
+
+
+def _save(conn, uid: int, xp: int, style: str, c: dict):
+	'''Store a player's XP and counters, leaving a style picked in the meantime alone.'''
+
+	conn.execute('INSERT INTO user_progress(user_id, xp, style, data) VALUES(?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET xp=excluded.xp, data=excluded.data', (uid, xp, style, json.dumps(c)))
+	conn.commit()
+
+
+def _report(room: dict, slot: int, gained: int, xp: int, unlocked: list, before: list, c: dict) -> dict:
+	'''Keep what a game changed for a seat in the room, for its game over screen.'''
 
 	game = room['game']
-	if not game.get('vs_computer') or game.get('max_players', 2) != 2:
-		return None
+	level = level_for(xp)
+	room.setdefault('levels', [None] * game.get('max_players', 2))[slot] = level
+	names = {sid: name for sid, name, *_rest in STYLES}
+	new = [e for e in extras(c) if e not in before]
+	result = {'xp': gained, 'total_xp': xp, 'level_before': level_for(xp - gained), 'level': level, 'next_level_xp': xp_for(level + 1), 'unlocked': unlocked, 'unlocked_names': [names[sid] for sid in unlocked], 'extras': [{'kind': kind, 'name': name} for kind, _id, name in new]}
+	game.setdefault('progress', {})[str(slot)] = result
+	return result
+
+
+def _record_human_game(room: dict, reason: str):
+	'''Apply a finished game between people to every signed in player who played it out.
+
+	A game counts against opponents on another IP, HUMAN_DAILY times a day per person, and only if both sides made HUMAN_MIN_PLAYS valid plays.
+	'''
+
+	game = room['game']
+	seats = range(game.get('max_players', 2))
+	ips = room.get('seat_ips') or [None] * len(seats)
+	uids = [(room.get('user_ids') or [])[i] or (room.get('quit_user_ids') or {}).get(str(i)) for i in seats]
+	quit_slots = set(game.get('forfeited_slots') or []) | {i for i in seats if reason == 'inactive' and game['missed_turns'][i] >= 3}
+	played = [i for i in seats if i != game.get('ai_slot') and ips[i] and track(game, i).get('plays', 0) >= HUMAN_MIN_PLAYS]
+	winner = (game.get('final_summary') or {}).get('winner')
+	today = time.strftime('%Y-%m-%d', time.gmtime())
+	for slot in played:
+		uid = uids[slot]
+		if not uid or slot in quit_slots:
+			continue
+		with DB_LOCK:
+			with db_connect() as conn:
+				xp, style, c = _load(conn, uid)
+				seen = c.get('versus', {}) if c.get('versus_day') == today else {}
+				rivals = {i: [f'u{uids[i]}'] * bool(uids[i]) + [hash_token(ips[i])[:16]] for i in played if i != slot and ips[i] != ips[slot] and uids[i] != uid}
+				counted = [keys for keys in rivals.values() if max(seen.get(k, 0) for k in keys) < HUMAN_DAILY]
+				if not counted:
+					continue
+				for k in {k for keys in counted for k in keys}:
+					seen[k] = seen.get(k, 0) + 1
+				before = extras({**c, 'level': level_for(xp)})
+				c['versus'], c['versus_day'] = seen, today
+				g = _summary(game, slot, max(rivals, key=lambda i: game['scores'][i]), reason, winner == slot)
+				g.update({'raw_diff': HUMAN_DIFF, 'diff': HUMAN_DIFF, 'stacker': False, 'score': min(g['score'], track(game, slot).get('points', 0))}) # unchallenged bluffs earn nothing
+				gained = game_xp(g)
+				xp += gained
+				c['human_games'] = c.get('human_games', 0) + 1
+				c['human_wins'] = c.get('human_wins', 0) + g['won']
+				g['won'] = False # styles for winning are about beating the computer
+				_count_feats(conn, uid, c, g)
+				unlocked = _unlock(conn, uid, xp, c, g)
+				_save(conn, uid, xp, style, c)
+		_report(room, slot, gained, xp, unlocked, before, c)
+
+
+def record_game(room: dict, reason: str):
+	'''Apply a finished game to the levels and unlocks of the signed in players in it.'''
+
+	game = room['game']
+	if reason not in FINISHED and reason not in LOSS_REASONS:
+		return # the reaper ended it, so it never finished
+	if game.get('vs_computer') and game.get('max_players', 2) == 2:
+		_record_ai_game(room, reason)
+	else:
+		_record_human_game(room, reason)
+
+
+def _record_ai_game(room: dict, reason: str) -> dict:
+	'''Apply a finished 2-seat game against the computer. Returns what changed, or None when the game does not count.'''
+
+	game = room['game']
 	ai = game.get('ai_slot')
 	if ai is None:
 		return None
@@ -307,8 +496,6 @@ def record_game(room: dict, reason: str) -> dict:
 	uid = (room.get('user_ids') or [None, None])[human] or (room.get('quit_user_ids') or {}).get(str(human))
 	if not uid or game['moves'][human] < 1:
 		return None
-	if reason not in FINISHED and reason not in LOSS_REASONS:
-		return None # the reaper ended it, so it never finished
 	winner = (game.get('final_summary') or {}).get('winner')
 	draw = game.get('game_result') == 'draw' or winner is None
 	won = not draw and winner == human
@@ -319,7 +506,7 @@ def record_game(room: dict, reason: str) -> dict:
 	with DB_LOCK:
 		with db_connect() as conn:
 			xp, style, c = _load(conn, uid)
-			level_before = level_for(xp)
+			before = extras({**c, 'level': level_for(xp)})
 			if not won and not draw: # any loss ends every win streak
 				for k in ('streak50', 'streak60', 'streak70', 'streak100', 'speed_streak80', 'stacker_streak'):
 					c[k] = 0
@@ -359,39 +546,16 @@ def record_game(room: dict, reason: str) -> dict:
 					if d >= 70:
 						_bump_days(c, today, yesterday, 'w70_last_day', 'w70_streak', 'best_w70_streak')
 				if d >= FEAT_MIN_DIFF:
-					c['lifetime'] = c.get('lifetime', 0) + max(0, g['score'])
-					c['bingos'] = c.get('bingos', 0) + g['bingos']
-					c['tw'] = c.get('tw', 0) + g['tw']
-					c['words'] = c.get('words', 0) + len(g['words'])
-					c['jqxz_words'] = c.get('jqxz_words', 0) + sum(1 for w in g['words'] if set(w) & set('JQXZ'))
-					conn.executemany('INSERT OR IGNORE INTO user_ai_words(user_id, word) VALUES(?, ?)', [(uid, w) for w in set(g['words'])])
+					_count_feats(conn, uid, c, g)
 				if d >= 60:
 					c['window'] = (c.get('window', []) + [[max(0, g['score']), g['plays']]])[-WINDOW_GAMES:]
-				c['distinct'] = conn.execute('SELECT COUNT(*) FROM user_ai_words WHERE user_id=?', (uid,)).fetchone()[0]
-				c['level'] = level_for(xp)
-				have = set(c.get('unlocked', [DEFAULT_STYLE])) | {DEFAULT_STYLE}
-				changed = True
-				while changed: # a new unlock can complete Prism or Infinity
-					changed = False
-					c['count'] = len(have)
-					for sid, _name, _fam, _tier, _text, cond, _prog in STYLES:
-						if sid not in have and cond(c, g):
-							have.add(sid)
-							unlocked.append(sid)
-							changed = True
-				c['unlocked'] = sorted(have)
-			conn.execute('INSERT INTO user_progress(user_id, xp, style, data) VALUES(?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET xp=excluded.xp, data=excluded.data', (uid, xp, style, json.dumps(c)))
-			conn.commit()
-	level = level_for(xp)
-	room.setdefault('levels', [None] * game.get('max_players', 2))[human] = level
-	names = {sid: name for sid, name, *_rest in STYLES}
-	result = {'xp': gained, 'total_xp': xp, 'level_before': level_before, 'level': level, 'next_level_xp': xp_for(level + 1), 'unlocked': unlocked, 'unlocked_names': [names[sid] for sid in unlocked]}
-	game.setdefault('progress', {})[str(human)] = result
-	return result
+				unlocked = _unlock(conn, uid, xp, c, g)
+			_save(conn, uid, xp, style, c)
+	return _report(room, human, gained, xp, unlocked, before, c)
 
 
 def player_view(uid: int) -> dict:
-	'''Level, XP and every style with its unlock state and progress, for the profile panel. Locked secret styles hide their name and condition.'''
+	'''Level, XP and every style, theme, title and badge with its unlock state and progress, for the profile panel. Locked secret styles hide their name and condition.'''
 
 	with db_connect() as conn:
 		xp, style, c = _load(conn, uid)
@@ -408,7 +572,38 @@ def player_view(uid: int) -> dict:
 			cur, target = prog(c)
 			entry['progress'] = [min(cur, target), target]
 		styles.append(entry)
-	return {'xp': xp, 'level': level, 'level_xp': xp_for(level), 'next_level_xp': xp_for(level + 1), 'style': style if style in have else DEFAULT_STYLE, 'unlocked_count': len(have), 'total': len(STYLES), 'styles': styles}
+	got = {(kind, i) for kind, i, _name in extras(c)}
+	return {
+		'xp': xp, 'level': level, 'level_xp': xp_for(level), 'next_level_xp': xp_for(level + 1),
+		'style': style if style in have else DEFAULT_STYLE, 'unlocked_count': len(have), 'total': len(STYLES), 'styles': styles,
+		'theme': c.get('theme', DEFAULT_THEME), 'themes': [{'id': tid, 'name': name, 'level': need, 'unlocked': ('theme', tid) in got} for tid, name, need in THEMES],
+		'title': c.get('title'), 'titles': [{'id': tid, 'name': name, 'unlock': text, 'unlocked': ('title', tid) in got, 'progress': [min(c.get(key, 0), need), need]} for tid, name, text, key, need in TITLES],
+		'badges': c.get('badges', []), 'all_badges': [{**b, 'unlocked': ('badge', b['id']) in got, 'progress': [min(c.get(b['key'], 0), b['need']), b['need']]} for b in BADGES],
+	}
+
+
+def set_look(uid: int, kind: str, value) -> bool:
+	'''Choose an unlocked theme or title (None takes the title off), or the list of up to MAX_BADGES badges shown on the profile. Returns False when something in it is unknown or locked.'''
+
+	with DB_LOCK:
+		with db_connect() as conn:
+			xp, style, c = _load(conn, uid)
+			got = {(k, i) for k, i, _name in extras({**c, 'level': level_for(xp)})}
+			if kind == 'badges':
+				if not isinstance(value, list) or len(value) > MAX_BADGES or not all(isinstance(b, str) and ('badge', b) in got for b in value):
+					return False
+			elif not (kind == 'title' and value is None) and not (isinstance(value, str) and (kind, value) in got):
+				return False
+			c[kind] = value
+			_save(conn, uid, xp, style, c)
+	return True
+
+
+def theme_of(uid: int) -> str:
+	'''The board theme a player picked.'''
+
+	with db_connect() as c:
+		return _load(c, uid)[2].get('theme', DEFAULT_THEME)
 
 
 def set_style(uid: int, sid: str) -> bool:
