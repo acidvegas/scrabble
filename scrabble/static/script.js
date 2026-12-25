@@ -1726,22 +1726,20 @@ function renderTurnState() {
 	const app = document.getElementById('app');
 	const swapBtn = document.getElementById('btn-menu-swap');
 	if (!turn || !app) return;
-	let label = '', cls = 'turn-indicator waiting', notMyTurn = true;
+	let label = '', cls = 'turn-indicator waiting', notMyTurn = true; // whose turn it is shows on the score bar
 	if (state.gameOver) {
 		label = state.gameResult === 'draw' ? 'Game over — draw' : 'Game over';
 	} else if (!state.isFull) {
 		const need = (state.maxPlayers || 2) - (state.scores ? state.scores.filter((_, i) => state.names[i]).length : 1);
 		label = state.maxPlayers > 2 ? `Waiting for ${need} more player${need === 1 ? '' : 's'}…` : 'Waiting for opponent…';
 	} else if (state.current === state.mySlot) {
-		label = { daily: 'Make your one play', attack: `${state.bagCount} tiles left in the bag` }[state.solo] || 'Your turn';
+		label = { daily: 'Make your one play', attack: `${state.bagCount} tiles left in the bag` }[state.solo] || '';
 		cls = 'turn-indicator your-turn';
 		notMyTurn = false;
-	} else {
-		label = `${state.names[state.current] || `P${state.current + 1}`}'s turn`;
 	}
 	if (state.speedMode && !state.gameOver && state.hasOpponent && state.turnDeadline) {
 		const remaining = Math.max(0, Math.ceil(state.turnDeadline - Date.now() / 1000));
-		label += ` — ${remaining}s`;
+		label = `${remaining}s`;
 		if (remaining <= 10) cls += ' timer-warn';
 		const forfeited = new Set(state.forfeitedSlots || []);
 		const misses = (state.missedTurns || []).slice(0, state.maxPlayers || 2).filter((_, i) => !forfeited.has(i));

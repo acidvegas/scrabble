@@ -884,10 +884,7 @@ body.is-spectator.challenge-mode #btn-menu-challenge { display: none !important;
 	margin-top: 6px;
 }
 
-.score-row-sub {
-	margin-top: 2px;
-	min-height: 14px;
-}
+.score-row-sub { margin-top: 2px; }
 
 .game-mode-info {
 	display: flex;
@@ -1260,6 +1257,7 @@ body.is-spectator.challenge-mode #btn-menu-challenge { display: none !important;
 	letter-spacing: 1px;
 }
 
+body:not(.is-spectator) .turn-indicator:empty { display: none; }
 .turn-indicator.your-turn { color: #4dd17a; font-weight: bold; }
 .turn-indicator.waiting { color: #ffae41; }
 
@@ -1646,7 +1644,7 @@ html.party-mode {
 .chat-badge {
 	position: absolute;
 	top: -6px;
-	right: -8px;
+	right: 0;
 	background: #ff4d6d;
 	color: white;
 	border-radius: 999px;
@@ -1666,7 +1664,7 @@ html.party-mode {
 .hint-star {
 	position: absolute;
 	top: -6px;
-	right: 12px;
+	left: 0;
 	background: linear-gradient(135deg, #d0b0ff, #b07dff);
 	color: #2a1450;
 	border-radius: 999px;
