@@ -765,7 +765,7 @@ function renderScores() {
 		document.getElementById('score-bar').innerHTML = totals.map((sc, t) => {
 			const label = `<span class="player-label">${escapeHtml(teamName(state.names, t))}</span>`;
 			const score = `<span class="player-score">${sc}</span>`;
-			return `<div class="score-half p${t}${state.current % 2 === t ? ' active' : ''}" style="flex-basis:${sum === 0 ? 50 : sc / sum * 100}%">${t ? score + label : label + score}</div>`;
+			return `<div class="score-half p${t}${state.current % 2 === t ? ' active' : ''}" style="flex-basis:${sum === 0 ? 50 : sc / sum * 100}%; --fill:${sum === 0 ? 100 : sc / Math.max(...totals) * 100}%">${t ? score + label : label + score}</div>`;
 		}).join('');
 		document.getElementById('player-titles').innerHTML = '';
 		return;
@@ -777,6 +777,7 @@ function renderScores() {
 	const bar = document.getElementById('score-bar');
 	if (!bar) return;
 	const total = activeSlots.reduce((a, i) => a + (state.scores[i] || 0), 0);
+	const best = Math.max(...activeSlots.map(i => state.scores[i] || 0));
 	let html = '';
 	activeSlots.forEach((i, idx) => {
 		const sc = state.scores[i] || 0;
@@ -787,8 +788,10 @@ function renderScores() {
 		const lvlHtml = lvl ? `<span class="lvl-badge" title="Level ${lvl}">${lvl}</span>` : '';
 		const labelHtml = `<span class="player-label" id="name-label-${i}"${state.userIds[i] ? ` data-profile="${escapeHtml(name)}"` : ''}>${avatarHtml(state.userIds[i])}${escapeHtml(name)}${lvlHtml}</span>`;
 		const scoreHtml = `<span class="player-score" id="score-val-${i}">${sc}</span>`;
+		const title = (state.titles || [])[i];
+		const titleHtml = title ? `<span class="player-title">${escapeHtml(title)}</span>` : '';
 		const innerOrder = (idx > 0 && idx === activeSlots.length - 1) ? `${scoreHtml}${labelHtml}` : `${labelHtml}${scoreHtml}`;
-		html += `<div class="score-half p${i}${isActive ? ' active' : ''}" id="score-tag-p${i}" style="flex-basis:${pct}%">${innerOrder}</div>`;
+		html += `<div class="score-half p${i}${isActive ? ' active' : ''}" id="score-tag-p${i}" style="flex-basis:${pct}%; --fill:${best > 0 ? sc / best * 100 : 100}%">${innerOrder}${titleHtml}</div>`;
 	});
 	bar.innerHTML = html;
 	const titles = activeSlots.map(i => (state.titles || [])[i] || '');
@@ -3544,7 +3547,10 @@ function placePanels() {
 	const menuButtons = document.getElementById('menu-buttons');
 	const sideGame = document.getElementById('side-game');
 	document.querySelector(WIDE.matches ? '.actions' : '#menu-overlay .overlay-box').append(menuButtons);
-	(WIDE.matches ? sideGame : document.querySelector('.topbar')).prepend(document.getElementById('game-mode-info'));
+	const topbar = document.querySelector('.topbar');
+	if (WIDE.matches) document.querySelectorAll('#side-left h2')[1].after(topbar);
+	else document.querySelector('.board-wrap').before(topbar);
+	(WIDE.matches ? sideGame : topbar).prepend(document.getElementById('game-mode-info'));
 	(WIDE.matches ? sideGame : menuButtons).append(...['settings', 'lobby', 'forfeit'].map(name => document.getElementById(`btn-menu-${name}`)));
 	document.getElementById('menu-overlay').classList.add('hidden');
 	state.chatOpen = WIDE.matches;

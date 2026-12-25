@@ -192,6 +192,11 @@ input:focus-visible,
 	transition: filter 0.3s, opacity 0.3s;
 }
 
+@keyframes score-glow {
+	0%, 100% { box-shadow: 0 0 0 2px rgba(255, 216, 106, 0.6); }
+	50% { box-shadow: 0 0 0 2px #ffd86a, 0 0 14px rgba(255, 216, 106, 0.8); }
+}
+
 @keyframes score-pulse {
 	0%, 100% {
 		filter: brightness(1.1) saturate(1.1);
@@ -1269,6 +1274,7 @@ body.is-spectator.challenge-mode #btn-menu-challenge { display: none !important;
 
 .player-titles { display: flex; justify-content: space-between; gap: 8px; padding: 0 12px; font-size: 10px; font-style: italic; color: #d6c39a; }
 .player-titles:empty { display: none; }
+.player-title { display: none; }
 .player-titles span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .link-name { background: none; border: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -1860,8 +1866,8 @@ html.colorblind .score-bubble.bubble-invalid::before { content: '✗ '; }
 	#app {
 		display: grid;
 		grid-template-columns: minmax(250px, 1fr) minmax(0, 100dvh) minmax(250px, 1fr);
-		grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-		grid-template-areas: 'left topbar right' 'left info right' 'left msg right' 'left board right' 'left rack right';
+		grid-template-rows: auto minmax(0, 1fr) auto;
+		grid-template-areas: 'left msg right' 'left board right' 'left rack right';
 		column-gap: 16px;
 		padding: 10px 16px;
 	}
@@ -1902,6 +1908,22 @@ html.colorblind .score-bubble.bubble-invalid::before { content: '✗ '; }
 	.actions .btn,
 	#side-game .btn { flex: 1 1 0; min-width: 0; height: 100%; padding: 0; flex-direction: column; gap: 3px; border-radius: 10px; font-size: 10px; font-weight: bold; letter-spacing: 0.3px; }
 	.actions .btn { max-width: 92px; }
+	/* one score bar per player, filled in proportion to the leader */
+	.side-panel .topbar { order: 0; margin: 10px 0 8px; }
+	.side-panel #score-bar { display: grid; gap: 6px; height: auto; border-radius: 0; overflow: visible; background: none; box-shadow: none; }
+	.side-panel .score-half { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 2px 8px; height: 38px; min-width: 0; border-radius: 10px; }
+	.side-panel .score-half::before { content: ''; position: absolute; z-index: -1; inset: 0 0 0 var(--fill); background: rgba(10, 10, 20, 0.6); transition: left 0.5s; }
+	.side-panel .score-half .player-label { grid-column: 1; grid-row: 1; font-size: 12px; }
+	.side-panel .score-half:not(:has(.player-title)) .player-label { grid-row: 1 / span 2; align-self: center; }
+	.side-panel #score-bar .score-half.active { animation-name: score-glow; }
+	.side-panel #score-bar:has(.score-half.active) .score-half:not(.active) { filter: brightness(0.75) saturate(0.8); opacity: 1; }
+	.side-panel .score-half .player-score { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 18px; }
+	.side-panel .player-title { display: block; grid-column: 1; grid-row: 2; overflow: hidden; text-overflow: ellipsis; font-size: 10px; font-weight: normal; font-style: italic; }
+	.side-panel .player-titles { display: none; }
+	/* keeps its place while hidden so the history doesn't jump every turn */
+	.side-panel .no-moves-banner { order: 1; }
+	.side-panel .no-moves-banner.hidden { display: block; visibility: hidden; }
+	.side-panel .no-moves-banner:empty::before { content: '\00a0'; }
 	#side-game { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 16px; }
 	#side-game .game-mode-info { flex: 1 0 100%; justify-content: flex-start; }
 	#side-game .mode-chip { font-size: 11px; padding: 4px 8px; }
