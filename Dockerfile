@@ -1,20 +1,23 @@
 # scrabble - Developed by acidvegas in Python (https://github.com/acidvegas)
 # Dockerfile
 
-FROM python:3.12-alpine
+FROM python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
 
 # Set working directory
 WORKDIR /app
 
-# Copy requirements file
-COPY requirements.txt .
+# Copy requirements files
+COPY requirements.txt build-requirements.txt ./
 
 # Set up Python environment and install dependencies
 # zope.interface (a gevent dependency) has no musl wheel, so build its pure-python version
-RUN python3 -m pip install --upgrade pip && PURE_PYTHON=1 python3 -m pip install --no-cache-dir --only-binary :all: --no-binary zope.interface -r requirements.txt --upgrade
+# every package must match a hash in the requirements files, including the setuptools that does that build
+RUN python3 -m pip install --no-cache-dir --require-hashes --only-binary :all: -r build-requirements.txt \
+	&& PURE_PYTHON=1 python3 -m pip install --no-cache-dir --require-hashes --only-binary :all: --no-binary zope.interface --no-build-isolation -r requirements.txt \
+	&& python3 -m pip uninstall -y setuptools
 
-# Cleanup the python requirements file (not needed at runtime)
-RUN rm requirements.txt
+# Cleanup the python requirements files (not needed at runtime)
+RUN rm requirements.txt build-requirements.txt
 
 # Copy only the necessary application files
 COPY scrabble/ .
