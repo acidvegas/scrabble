@@ -1321,7 +1321,6 @@ body.is-spectator.challenge-mode #btn-menu-challenge { display: none !important;
 .segments button.selected { background: linear-gradient(135deg, #4dd17a, #2da855); color: white; font-weight: bold; }
 #difficulty-slider { flex: 1; min-width: 0; accent-color: #b07dff; }
 #difficulty-slider:disabled { opacity: 0.4; }
-#ai-options .speed-toggle { margin-top: 0; padding: 7px 10px; }
 
 .landing-actions { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .landing-actions > * { grid-column: span 6; }
@@ -1341,12 +1340,6 @@ body.join-via-url .landing-actions #btn-create-room { grid-column: span 6; }
 	grid-template-columns: 1fr 1fr;
 	gap: 6px;
 }
-.toggle-grid .speed-toggle {
-	margin-top: 0;
-	justify-content: flex-start;
-	padding: 7px 12px;
-}
-.toggle-grid .speed-text { text-align: left; flex: 1; }
 
 .speed-toggle {
 	display: flex;
@@ -1411,6 +1404,12 @@ body.join-via-url .landing-actions #btn-create-room { grid-column: span 6; }
 }
 
 .speed-toggle input:checked ~ .speed-text { color: #e8e8f0; }
+
+/* on the home screen the whole box lights up instead of a tick */
+.landing-box .speed-toggle { margin-top: 0; min-height: 36px; padding: 0 14px; font-size: 14px; }
+.landing-box .speed-toggle:has(input:checked) { background: linear-gradient(135deg, #4dd17a, #2da855); border-color: rgba(255, 255, 255, 0.4); }
+.landing-box .speed-toggle input:checked ~ .speed-text { color: white; font-weight: bold; }
+.landing-box .speed-toggle:has(input:focus-visible) { outline: 2px solid rgba(77, 209, 122, 0.5); outline-offset: 2px; }
 
 .rematch-status {
 	margin-top: 10px;
@@ -1883,7 +1882,7 @@ html.colorblind .score-bubble.bubble-invalid::before { content: '✗ '; }
 	.toggle-grid { gap: 4px 6px; }
 	.segments button { height: 26px; }
 	.option-row { min-height: 32px; }
-	.landing-box .speed-toggle { padding-top: 5px; padding-bottom: 5px; }
+	.landing-box .speed-toggle { min-height: 32px; }
 }
 @media (min-width: 640px) {
 	body:not(.join-via-url) .overlay-box.landing-box {
