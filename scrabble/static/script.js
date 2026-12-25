@@ -1512,8 +1512,11 @@ async function loadState(preservePending) {
 	if (!preservePending) {
 		state.pending = [];
 		state.preview = null;
+	}
+	if (state.swapMode && (!preservePending || state.gameOver || state.current !== state.mySlot)) {
 		state.swapMode = false;
 		state.swapSelection.clear();
+		clearMessage();
 	}
 	renderBoard();
 	renderRack();
