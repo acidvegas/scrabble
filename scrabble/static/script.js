@@ -3517,6 +3517,13 @@ function renderBag() {
 	`).join('');
 	const total = Object.values(counts).reduce((a, b) => a + b, 0);
 	bagTotal.textContent = `${total} unseen tile${total === 1 ? '' : 's'} (${state.solo ? 'all in the bag' : state.isSpectator ? 'bag + all racks' : "bag + other players' racks"})`;
+	document.getElementById('unseen-count').textContent = `(${total})`;
+	const used = state.board.flat().filter(Boolean).length;
+	const all = total + state.rack.length + used;
+	const usedBar = document.getElementById('used-bar');
+	usedBar.title = `${used} of ${all} tiles used`;
+	usedBar.setAttribute('aria-label', usedBar.title);
+	document.getElementById('used-bar-fill').style.width = `${all ? 100 * used / all : 0}%`;
 }
 
 const btnMenuBag = document.getElementById('btn-menu-bag');

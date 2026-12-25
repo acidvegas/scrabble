@@ -43,7 +43,7 @@
 	<div id="app">
 		<h1 class="sr-only">Scrabble</h1>
 		<aside id="side-left" class="side-panel" aria-label="Game and history"><h2>Game</h2><div id="side-game"></div><h2>Players</h2><h2>History</h2></aside>
-		<aside id="side-right" class="side-panel" aria-label="Unseen tiles and chat"><h2>Unseen tiles</h2><h2>Chat</h2></aside>
+		<aside id="side-right" class="side-panel" aria-label="Unseen tiles and chat"><h2>Unseen tiles <i id="unseen-count"></i></h2><h2>Chat</h2></aside>
 		<div id="sr-live" class="sr-only" aria-live="polite"></div>
 		<header class="topbar">
 			<div class="game-mode-info" id="game-mode-info"></div>
@@ -378,6 +378,7 @@
 		<div class="overlay-box bag-box">
 			<h2>Unseen tiles</h2>
 			<div id="bag-body">
+				<div id="used-bar" role="img"><div id="used-bar-fill"></div></div>
 				<div id="bag-grid" class="bag-grid"></div>
 				<div id="bag-total" class="bag-total"></div>
 			</div>
