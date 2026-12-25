@@ -3534,14 +3534,18 @@ const WIDE = window.matchMedia('(min-width: 1100px) and (min-height: 600px)');
 function placePanels() {
 	const [bagHead, chatHead] = document.querySelectorAll('#side-right h2');
 	for (const [bodyId, overlay, sideHead] of [
-		['history-list', document.getElementById('history-overlay'), document.querySelector('#side-left h2')],
+		['history-list', document.getElementById('history-overlay'), document.querySelector('#side-left h2:last-of-type')],
 		['bag-body', bagOverlay, bagHead],
 		['chat-body', chatOverlay, chatHead],
 	]) {
 		(WIDE.matches ? sideHead : overlay.querySelector('h2')).after(document.getElementById(bodyId));
 		overlay.classList.add('hidden');
 	}
-	document.querySelector(WIDE.matches ? '.actions' : '#menu-overlay .overlay-box').append(document.getElementById('menu-buttons'));
+	const menuButtons = document.getElementById('menu-buttons');
+	const sideGame = document.getElementById('side-game');
+	document.querySelector(WIDE.matches ? '.actions' : '#menu-overlay .overlay-box').append(menuButtons);
+	(WIDE.matches ? sideGame : document.querySelector('.topbar')).prepend(document.getElementById('game-mode-info'));
+	(WIDE.matches ? sideGame : menuButtons).append(...['settings', 'lobby', 'forfeit'].map(name => document.getElementById(`btn-menu-${name}`)));
 	document.getElementById('menu-overlay').classList.add('hidden');
 	state.chatOpen = WIDE.matches;
 	if (WIDE.matches) {
@@ -3552,7 +3556,7 @@ function placePanels() {
 }
 
 WIDE.addEventListener('change', placePanels);
-document.querySelector('.actions').addEventListener('mousedown', (e) => e.preventDefault()); // a clicked button must not take the focus, or Enter would press it again
+for (const row of document.querySelectorAll('.actions, #side-game')) row.addEventListener('mousedown', (e) => e.preventDefault()); // a clicked button must not take the focus, or Enter would press it again
 placePanels();
 
 const settingsOverlay = document.getElementById('settings-overlay');
