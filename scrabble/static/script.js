@@ -3542,9 +3542,10 @@ bagOverlay.addEventListener('click', (e) => {
 const WIDE = window.matchMedia('(min-width: 1100px) and (min-height: 600px)');
 
 function placePanels() {
-	const [bagHead, chatHead] = document.querySelectorAll('#side-right h2');
+	const [, bagHead, historyHead] = document.querySelectorAll('#side-left h2');
+	const [playersHead, chatHead] = document.querySelectorAll('#side-right h2');
 	for (const [bodyId, overlay, sideHead] of [
-		['history-list', document.getElementById('history-overlay'), document.querySelector('#side-left h2:last-of-type')],
+		['history-list', document.getElementById('history-overlay'), historyHead],
 		['bag-body', bagOverlay, bagHead],
 		['chat-body', chatOverlay, chatHead],
 	]) {
@@ -3555,7 +3556,7 @@ function placePanels() {
 	const sideGame = document.getElementById('side-game');
 	document.querySelector(WIDE.matches ? '.actions' : '#menu-overlay .overlay-box').append(menuButtons);
 	const topbar = document.querySelector('.topbar');
-	if (WIDE.matches) document.querySelectorAll('#side-left h2')[1].after(topbar);
+	if (WIDE.matches) playersHead.after(topbar);
 	else document.querySelector('.board-wrap').before(topbar);
 	(WIDE.matches ? sideGame : topbar).prepend(document.getElementById('game-mode-info'));
 	(WIDE.matches ? sideGame : menuButtons).append(...['settings', 'lobby', 'forfeit'].map(name => document.getElementById(`btn-menu-${name}`)));

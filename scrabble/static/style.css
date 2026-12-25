@@ -1859,7 +1859,7 @@ html.colorblind .score-half.p2 { background: #007a5a; }
 html.colorblind .score-half.p3 { background: #a8447f; }
 html.colorblind .score-bubble.bubble-invalid::before { content: '✗ '; }
 
-/* wide screens: history on the left, unseen tiles and chat on the right. script.js moves the popup contents here (WIDE) */
+/* wide screens: unseen tiles and history on the left, players and chat on the right. script.js moves the popup contents here (WIDE) */
 .side-panel,
 #used-bar { display: none; }
 
