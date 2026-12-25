@@ -99,22 +99,43 @@
 	</div>
 
 	<div id="landing-overlay" class="overlay">
-		<div class="overlay-box">
-			<h2>Scrabble</h2>
-			<div id="auth-status" class="auth-status">
-				<span id="auth-status-text">Playing as guest</span>
-				<button class="auth-link" id="btn-show-auth">Sign in</button>
-				<button class="auth-link hidden" id="btn-show-profile">My stats</button>
-				<a class="auth-link hidden" id="link-account-settings" target="_blank" rel="noopener">Account settings</a>
-				<button class="auth-link hidden" id="btn-logout">Log out</button>
-				<button class="auth-link" id="btn-show-settings">Settings</button>
+		<div class="overlay-box landing-box">
+			<div class="landing-head">
+				<h2>Scrabble</h2>
+				<div id="auth-status" class="auth-status">
+					<span id="auth-status-text">Playing as guest</span>
+					<button class="auth-link" id="btn-show-auth">Sign in</button>
+					<button class="auth-link hidden" id="btn-show-profile">My stats</button>
+					<a class="auth-link hidden" id="link-account-settings" target="_blank" rel="noopener">Account settings</a>
+					<button class="auth-link hidden" id="btn-logout">Log out</button>
+					<button class="auth-link" id="btn-show-settings">Settings</button>
+				</div>
 			</div>
 			<input type="text" id="landing-name-input" aria-label="Your name" maxlength="9" autocomplete="off" spellcheck="false" placeholder="PLAYER">
 			<div class="mode-picker">
-				<span class="mode-label">Mode</span>
-				<div class="mode-options">
-					<button class="mode-opt selected" data-mode="classic">Classic</button>
-					<button class="mode-opt" data-mode="random">Random</button>
+				<div class="option-row">
+					<span class="mode-label">Mode</span>
+					<div class="segments">
+						<button class="mode-opt selected" data-mode="classic">Classic</button>
+						<button class="mode-opt" data-mode="random">Random</button>
+					</div>
+				</div>
+				<div class="option-row">
+					<span class="mode-label">Board</span>
+					<div class="segments" data-option="size">
+						<button class="players-opt" data-value="11" aria-label="Quick board, 11 by 11">Quick</button>
+						<button class="players-opt selected" data-value="15" aria-label="Normal board, 15 by 15">Normal</button>
+						<button class="players-opt" data-value="21" aria-label="Large board, 21 by 21">Large</button>
+					</div>
+				</div>
+				<div class="option-row">
+					<span class="mode-label">Players</span>
+					<div class="segments" data-option="max_players">
+						<button class="players-opt selected" data-value="2" aria-label="2 players">2</button>
+						<button class="players-opt" data-value="3" aria-label="3 players">3</button>
+						<button class="players-opt" data-value="4" aria-label="4 players">4</button>
+						<button class="players-opt" id="teams-opt" data-value="4" data-teams="1" aria-label="Two teams of 2">2v2</button>
+					</div>
 				</div>
 				<div class="toggle-grid">
 					<label class="speed-toggle">
@@ -138,62 +159,45 @@
 						<span class="speed-text">AI</span>
 					</label>
 				</div>
-				<div class="players-picker hidden" id="speed-options">
-					<span class="mode-label">Seconds per turn</span>
-					<div class="players-options" data-option="turn_seconds">
+				<div class="option-row speed-option">
+					<span class="mode-label">Seconds</span>
+					<div class="segments" data-option="turn_seconds">
 						<button class="players-opt" data-value="30" aria-label="30 seconds per turn">30</button>
 						<button class="players-opt selected" data-value="60" aria-label="60 seconds per turn">60</button>
 						<button class="players-opt" data-value="90" aria-label="90 seconds per turn">90</button>
 						<button class="players-opt" data-value="120" aria-label="120 seconds per turn">120</button>
 					</div>
-					<span class="mode-label">Turns each</span>
-					<div class="players-options" data-option="max_turns">
+				</div>
+				<div class="option-row speed-option">
+					<span class="mode-label">Turns</span>
+					<div class="segments" data-option="max_turns">
 						<button class="players-opt selected" data-value="5" aria-label="5 turns each">5</button>
 						<button class="players-opt" data-value="10" aria-label="10 turns each">10</button>
 						<button class="players-opt" data-value="20" aria-label="20 turns each">20</button>
 					</div>
 				</div>
-				<div class="players-picker">
-					<span class="mode-label">Board</span>
-					<div class="players-options" data-option="size">
-						<button class="players-opt" data-value="11" aria-label="Quick board, 11 by 11">Quick</button>
-						<button class="players-opt selected" data-value="15" aria-label="Normal board, 15 by 15">Normal</button>
-						<button class="players-opt" data-value="21" aria-label="Large board, 21 by 21">Large</button>
-					</div>
-				</div>
-				<div class="players-picker" id="players-picker">
-					<span class="mode-label">Players</span>
-					<div class="players-options" data-option="max_players">
-						<button class="players-opt selected" data-value="2" aria-label="2 players">2</button>
-						<button class="players-opt" data-value="3" aria-label="3 players">3</button>
-						<button class="players-opt" data-value="4" aria-label="4 players">4</button>
-						<button class="players-opt" id="teams-opt" data-value="4" data-teams="1" aria-label="Two teams of 2">2v2</button>
-					</div>
+				<div class="option-row" id="ai-options">
+					<span class="mode-label">Level <span id="difficulty-value">50</span></span>
+					<input type="range" id="difficulty-slider" aria-label="AI difficulty" min="1" max="100" value="50">
+					<label class="speed-toggle" title="Plays for the most words per move, always at full strength">
+						<input type="checkbox" id="stacker-checkbox">
+						<span class="check-visual" aria-hidden="true"></span>
+						<span class="speed-text">Stacker</span>
+					</label>
 				</div>
 				<p class="option-note hidden" id="option-note"></p>
-				<div class="difficulty-picker hidden" id="difficulty-picker">
-					<span class="mode-label">Difficulty <span id="difficulty-value">50</span></span>
-					<input type="range" id="difficulty-slider" aria-label="AI difficulty" min="1" max="100" value="50">
-				</div>
-				<label class="speed-toggle hidden" id="stacker-toggle-wrap">
-					<input type="checkbox" id="stacker-checkbox">
-					<span class="check-visual" aria-hidden="true"></span>
-					<span class="speed-text">Stacker (AI plays for most words)</span>
-				</label>
 			</div>
-			<div id="landing-error" class="join-error"></div>
-			<div class="landing-buttons">
+			<div class="landing-actions">
+				<div id="landing-error" class="join-error"></div>
 				<button class="btn btn-ready" id="btn-create-room">Create Room</button>
 				<button class="btn btn-ready landing-join" id="btn-show-join">Join Room</button>
-				<div class="solo-buttons">
-					<button class="btn btn-ready solo-daily" data-solo="daily">Daily Puzzle</button>
-					<button class="btn btn-ready solo-attack" data-solo="attack">Score Attack</button>
-				</div>
-				<button class="btn btn-cancel" id="btn-show-leaderboard">Leaderboard</button>
+				<button class="btn btn-ready solo-daily" data-solo="daily">Daily Puzzle</button>
+				<button class="btn btn-ready solo-attack" data-solo="attack">Score Attack</button>
+				<button class="btn btn-ready landing-scores" id="btn-show-leaderboard">Leaderboard</button>
+				<div id="active-rooms" class="active-rooms hidden"></div>
+				<div id="landing-online" class="landing-online">…</div>
+				<div id="full-room-popup" class="full-room-popup hidden"></div>
 			</div>
-			<div id="active-rooms" class="active-rooms hidden"></div>
-			<div id="landing-online" class="landing-online">…</div>
-			<div id="full-room-popup" class="full-room-popup hidden"></div>
 		</div>
 	</div>
 

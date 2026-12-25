@@ -2284,8 +2284,8 @@ const speedCheckbox = document.getElementById('speed-checkbox');
 // Say what a non-standard choice gives up
 function renderOptionNote() {
 	const notes = [];
-	if (roomOptions.size !== 15) notes.push('Records and tile styles for a single game need the Normal board');
-	if (speedCheckbox.checked && (roomOptions.turn_seconds > 60 || roomOptions.max_turns > 5)) notes.push('Tile styles for Speed wins need 5 turns of 60 seconds or less');
+	if (roomOptions.size !== 15) notes.push('Records and single game tile styles need the Normal board');
+	if (speedCheckbox.checked && (roomOptions.turn_seconds > 60 || roomOptions.max_turns > 5)) notes.push('Speed tile styles need 5 turns of 60 seconds or less');
 	const note = document.getElementById('option-note');
 	note.textContent = notes.join('. ');
 	note.classList.toggle('hidden', notes.length === 0);
@@ -2300,10 +2300,12 @@ document.querySelectorAll('.players-opt').forEach(btn => {
 		renderOptionNote();
 	});
 });
-speedCheckbox.addEventListener('change', () => {
-	document.getElementById('speed-options').classList.toggle('hidden', !speedCheckbox.checked);
+function refreshSpeedOptions() {
+	document.querySelectorAll('.speed-option').forEach(row => { row.inert = !speedCheckbox.checked; });
 	renderOptionNote();
-});
+}
+speedCheckbox.addEventListener('change', refreshSpeedOptions);
+refreshSpeedOptions();
 
 // acid-arcade-db profile picture next to an account name (empty for guests and standalone mode)
 function avatarHtml(userId) {
@@ -2718,26 +2720,25 @@ function refreshAuthStatus() {
 
 (function setupVsComputer() {
 	const cb = document.getElementById('vs-computer-checkbox');
-	const playersPicker = document.getElementById('players-picker');
-	const diffPicker = document.getElementById('difficulty-picker');
+	const aiOptions = document.getElementById('ai-options');
 	const diffSlider = document.getElementById('difficulty-slider');
 	const diffValue = document.getElementById('difficulty-value');
-	const stackerWrap = document.getElementById('stacker-toggle-wrap');
 	const stackerCb = document.getElementById('stacker-checkbox');
-	if (!cb || !playersPicker || !diffPicker) return;
+	if (!cb || !aiOptions) return;
 	const teamsOpt = document.getElementById('teams-opt');
 	const otherToggles = ['challenge-checkbox', 'transparent-checkbox']
 		.map(id => document.getElementById(id)).filter(Boolean);
 	function refresh() {
 		const on = cb.checked;
-		// Players picker stays visible in AI mode — 2P = you vs AI, 3-4P = humans + AI joining together
-		if (stackerWrap) stackerWrap.classList.toggle('hidden', !on);
+		// Players stay selectable in AI mode: 2 is you against the AI, 3 or 4 is people and the AI together
+		aiOptions.inert = !on;
 		if (!on && stackerCb) stackerCb.checked = false;
 		teamsOpt.disabled = on;
 		if (on && roomOptions.teams) teamsOpt.previousElementSibling.click();
 		const stack = !!(on && stackerCb && stackerCb.checked);
-		// In stacker mode, difficulty is locked at 100 so we hide the slider entirely
-		diffPicker.classList.toggle('hidden', !on || stack);
+		// Stacker always plays at full strength
+		diffSlider.disabled = stack;
+		diffValue.textContent = stack ? 100 : diffSlider.value;
 		otherToggles.forEach(t => {
 			t.disabled = on;
 			const wrap = t.closest('.speed-toggle');
