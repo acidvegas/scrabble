@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src=".github/screenshots/classic.png" alt="A classic game against the computer" width="860">
+  <img src=".github/screenshots/classic.png" alt="A classic game between two players" width="860">
 </p>
 
 Players create a room and share its 4-character code. Words are checked against the NWL2023 word list, and each play shows the definitions of the words it formed.
@@ -72,9 +72,9 @@ Players create a room and share its 4-character code. Words are checked against 
 - 13 board themes unlocked by level, 20 titles shown in games, and 24 badges, up to 3 of them on a public profile
 - Games between people count for the first 3 a day against the same person, when both made at least 4 valid plays and are not on the same IP address
 - Change the password or delete the account from the profile. Deleting removes its stats, unlocks and leaderboard records *(backups keep them for up to 7 days)*
-- Per-room chat, move history, an unseen-tile tracker and rematches
+- Per-room chat, move history with definitions for every word played, an unseen-tile tracker and rematches
 - Drag tiles, or play from the keyboard: click a square and type, the arrows change direction, Backspace takes a tile back, Enter plays and Esc recalls
-- Works on desktop and on phones held either way, and wide screens show history, unseen tiles and chat next to the board
+- Works on desktop and on phones held either way, and wide screens show scores, history, unseen tiles and chat next to the board
 - Settings for sound, turn notifications, reduced effects and a colorblind board
 - Global leaderboard for classic and random games
 - Live updates over Server-Sent Events, with polling only when the connection drops
