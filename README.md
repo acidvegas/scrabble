@@ -59,8 +59,11 @@ Players create a room and share its 4-character code. Words are checked against 
 - Signed-in players earn a hint token for every 5 wins, up to 5 tokens
 - Signed-in players level up by finishing games against the computer and unlock 113 tile styles, each with its own challenge *(difficulty, streaks, modes, big plays, comebacks and more)*
 - Per-room chat, move history, an unseen-tile tracker and rematches
+- Drag tiles, or play from the keyboard: click a square and type, the arrows change direction, Backspace takes a tile back, Enter plays and Esc recalls
+- Works on desktop and on phones held either way, and wide screens show history, unseen tiles and chat next to the board
+- Settings for sound, turn notifications, reduced effects and a colorblind board
 - Global leaderboard for classic and random games
-- Live updates over Server-Sent Events, with polling as a fallback
+- Live updates over Server-Sent Events, with polling only when the connection drops
 
 ## Requirements
 

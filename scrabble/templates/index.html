@@ -41,6 +41,8 @@
 <body>
 	<div id="app">
 		<h1 class="sr-only">Scrabble</h1>
+		<aside id="side-left" class="side-panel" aria-label="Game history"><h2>History</h2></aside>
+		<aside id="side-right" class="side-panel" aria-label="Unseen tiles and chat"><h2>Unseen tiles</h2><h2>Chat</h2></aside>
 		<div id="sr-live" class="sr-only" aria-live="polite"></div>
 		<header class="topbar">
 			<div class="game-mode-info" id="game-mode-info"></div>
@@ -103,6 +105,7 @@
 				<button class="auth-link hidden" id="btn-show-profile">My stats</button>
 				<a class="auth-link hidden" id="link-account-settings" target="_blank" rel="noopener">Account settings</a>
 				<button class="auth-link hidden" id="btn-logout">Log out</button>
+				<button class="auth-link" id="btn-show-settings">Settings</button>
 			</div>
 			<input type="text" id="landing-name-input" aria-label="Your name" maxlength="9" autocomplete="off" spellcheck="false" placeholder="PLAYER">
 			<div class="mode-picker">
@@ -260,6 +263,10 @@
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5 L20 5 a1 1 0 0 1 1 1 L21 16 a1 1 0 0 1 -1 1 L11 17 L6 21 L6 17 L4 17 a1 1 0 0 1 -1 -1 L3 6 a1 1 0 0 1 1 -1 Z"/></svg>
 					<span>CHAT<span id="chat-badge-menu" class="chat-badge hidden">0</span></span>
 				</button>
+				<button class="btn btn-ready menu-settings" id="btn-menu-settings">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.4" fill="currentColor"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2.4" fill="currentColor"/></svg>
+					<span>SETTINGS</span>
+				</button>
 				<button class="btn btn-ready menu-lobby" id="btn-menu-lobby">
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12 L12 4 L21 12" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 11 L5 21 L19 21 L19 11" fill="none" stroke="currentColor" stroke-width="2"/></svg>
 					<span>LOBBY</span>
@@ -288,10 +295,12 @@
 	<div id="chat-overlay" class="overlay hidden">
 		<div class="overlay-box chat-box">
 			<h2>Chat</h2>
-			<div id="chat-messages" class="chat-messages"></div>
-			<div class="chat-input-row">
-				<input type="text" id="chat-input" aria-label="Chat message" maxlength="100" placeholder="Say something (max 100 chars)">
-				<button class="btn btn-ready chat-send-btn" id="btn-chat-send">Send</button>
+			<div id="chat-body">
+				<div id="chat-messages" class="chat-messages"></div>
+				<div class="chat-input-row">
+					<input type="text" id="chat-input" aria-label="Chat message" maxlength="100" placeholder="Say something">
+					<button class="btn btn-ready chat-send-btn" id="btn-chat-send">Send</button>
+				</div>
 			</div>
 		</div>
 	</div>
@@ -299,8 +308,10 @@
 	<div id="bag-overlay" class="overlay hidden">
 		<div class="overlay-box bag-box">
 			<h2>Unseen tiles</h2>
-			<div id="bag-grid" class="bag-grid"></div>
-			<div id="bag-total" class="bag-total"></div>
+			<div id="bag-body">
+				<div id="bag-grid" class="bag-grid"></div>
+				<div id="bag-total" class="bag-total"></div>
+			</div>
 		</div>
 	</div>
 
@@ -317,6 +328,34 @@
 			<h2>History</h2>
 			<div id="history-list" class="history-list"></div>
 			<button class="btn btn-cancel" id="btn-history-close">Close</button>
+		</div>
+	</div>
+
+	<div id="settings-overlay" class="overlay hidden">
+		<div class="overlay-box settings-box">
+			<h2>Settings</h2>
+			<label class="speed-toggle">
+				<input type="checkbox" id="set-sound">
+				<span class="check-visual" aria-hidden="true"></span>
+				<span class="speed-text">Sound</span>
+			</label>
+			<label class="speed-toggle">
+				<input type="checkbox" id="set-notify">
+				<span class="check-visual" aria-hidden="true"></span>
+				<span class="speed-text">Turn notifications <small>while the game is open in a tab</small></span>
+			</label>
+			<label class="speed-toggle">
+				<input type="checkbox" id="set-reduced">
+				<span class="check-visual" aria-hidden="true"></span>
+				<span class="speed-text">Reduced effects <small>no animations</small></span>
+			</label>
+			<label class="speed-toggle">
+				<input type="checkbox" id="set-colorblind">
+				<span class="check-visual" aria-hidden="true"></span>
+				<span class="speed-text">Colorblind board <small>stronger colors and patterns</small></span>
+			</label>
+			<div id="settings-error" class="join-error"></div>
+			<button class="btn btn-cancel" id="btn-settings-close">Close</button>
 		</div>
 	</div>
 

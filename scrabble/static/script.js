@@ -207,17 +207,7 @@ function notifyEnabled() {
 
 async function requestNotifyPermission() {
 	if (!('Notification' in window)) return false;
-	if (Notification.permission === 'granted') {
-		localStorage.setItem('scrabble_notify', '1');
-		return true;
-	}
-	if (Notification.permission === 'denied') return false;
-	const p = await Notification.requestPermission();
-	if (p === 'granted') {
-		localStorage.setItem('scrabble_notify', '1');
-		return true;
-	}
-	return false;
+	return await Notification.requestPermission() === 'granted';
 }
 
 function fireNotification(title, body) {
@@ -676,6 +666,12 @@ function renderBoard() {
 		}
 	}
 
+	if (cursor) {
+		const cell = cells[cursor.r * 15 + cursor.c];
+		cell.classList.add('kb-cursor');
+		cell.classList.toggle('kb-down', cursor.down);
+	}
+
 	const recallBtn = document.getElementById('btn-recall');
 	if (recallBtn) {
 		const noPending = state.pending.length === 0;
@@ -1035,7 +1031,8 @@ function onCellPointerDown(e) {
 	const c = +cell.dataset.c;
 	if (state.bonus[r] && state.bonus[r][c] === 'ST' && !state.board[r][c] && !state.pending.some(p => p.row === r && p.col === c)) {
 		e.preventDefault();
-		if (handleStarTap(r, c)) return;
+		if (e.pointerType === 'mouse') setCursor({ r, c, down: !!cursor && cursor.down });
+		handleStarTap(r, c);
 		return;
 	}
 	const pendingIdx = state.pending.findIndex(p => p.row === r && p.col === c);
@@ -1048,6 +1045,7 @@ function onCellPointerDown(e) {
 			startTx: zoomState.tx,
 			startTy: zoomState.ty,
 			moved: false,
+			cell: e.pointerType === 'mouse' && e.button === 0 ? { r, c } : null,
 		};
 		try { cell.setPointerCapture && cell.setPointerCapture(e.pointerId); } catch (err) {}
 		return;
@@ -1115,9 +1113,11 @@ function onPointerMove(e) {
 function onPointerUp(e) {
 	if (panSession && e.pointerId === panSession.pointerId) {
 		const wasTap = !panSession.moved;
+		const clicked = panSession.cell;
 		boardEl.style.transition = '';
 		panSession = null;
 		if (wasTap) {
+			if (clicked) setCursor({ ...clicked, down: !!cursor && cursor.down });
 			const now = Date.now();
 			if (now - lastZoomTapAt < 350) {
 				toggleZoom();
@@ -1295,6 +1295,91 @@ function askBlankLetter(rackId, r, c, pendingIdx) {
 	blankOverlay.classList.remove('hidden');
 }
 
+// Keyboard play: the square the next typed letter goes on, and the direction it moves in
+let cursor = null; // { r, c, down }
+
+function setCursor(next) {
+	if (state.mySlot === null) return;
+	cursor = next;
+	if (document.activeElement) document.activeElement.blur(); // so Enter plays the word instead of pressing the last clicked button
+	if (cursor) {
+		panToCell(cursor.r, cursor.c);
+		announce(`${COL_NAMES[cursor.c]}${cursor.r + 1}, ${cursor.down ? 'down' : 'across'}`);
+	}
+	renderBoard();
+}
+
+// First square from r, c onward that can take a tile, or null at the edge or a blocked square
+function freeSquare(r, c, down) {
+	while (r < 15 && c < 15 && state.bonus[r][c] !== 'XX') {
+		if (!state.board[r][c] && !state.pending.some(p => p.row === r && p.col === c)) return { r, c, down };
+		if (down) r += 1;
+		else c += 1;
+	}
+	return null;
+}
+
+function typeLetter(letter) {
+	if (!cursor) {
+		showMessage('Click a square to start typing', 'error');
+		return;
+	}
+	const used = new Set(state.pending.map(p => p.rackId));
+	const free = state.rack.filter(i => !used.has(i.id));
+	const item = free.find(i => i.letter === letter) || free.find(i => i.letter === '_');
+	if (!item) {
+		showMessage(`No ${letter} on your rack`, 'error');
+		return;
+	}
+	const at = freeSquare(cursor.r, cursor.c, cursor.down);
+	if (!at) return;
+	state.pending.push({ row: at.r, col: at.c, letter, blank: item.letter === '_', rackId: item.id });
+	soundTilePlace();
+	clearMessage();
+	setCursor(freeSquare(at.r, at.c, at.down) || at);
+	pendingChanged();
+}
+
+function pendingChanged() {
+	renderRack();
+	refreshPreview();
+	sharePendingSoon();
+}
+
+function moveCursor(key) {
+	const down = key === 'ArrowUp' || key === 'ArrowDown';
+	const step = key === 'ArrowUp' || key === 'ArrowLeft' ? -1 : 1;
+	if (!cursor) setCursor({ r: 7, c: 7, down });
+	else if (cursor.down !== down) setCursor({ ...cursor, down });
+	else if (down) setCursor({ ...cursor, r: Math.max(0, Math.min(14, cursor.r + step)) });
+	else setCursor({ ...cursor, c: Math.max(0, Math.min(14, cursor.c + step)) });
+}
+
+document.addEventListener('keydown', (e) => {
+	if (e.ctrlKey || e.metaKey || e.altKey || !state.roomId || state.mySlot === null || state.gameOver) return;
+	if (e.target.closest('input') || document.querySelector('.overlay:not(.hidden)')) return;
+	if (e.key === 'Escape') {
+		if (cursor && state.pending.length > 0) cursor = { ...cursor, r: state.pending[0].row, c: state.pending[0].col };
+		document.getElementById('btn-recall').click();
+	} else if (e.key === 'Enter') {
+		if (e.target.closest('button, a, [tabindex]')) return; // a control reached with Tab
+		document.getElementById('btn-submit').click();
+	} else if (state.swapMode) {
+		return;
+	} else if (/^[a-z]$/i.test(e.key)) {
+		typeLetter(e.key.toUpperCase());
+	} else if (e.key.startsWith('Arrow')) {
+		moveCursor(e.key);
+	} else if (e.key === 'Backspace' && state.pending.length > 0) {
+		const p = state.pending.pop();
+		setCursor({ r: p.row, c: p.col, down: !!cursor && cursor.down });
+		pendingChanged();
+	} else {
+		return;
+	}
+	e.preventDefault();
+});
+
 document.getElementById('btn-blank-cancel').addEventListener('click', () => {
 	blankOverlay.classList.add('hidden');
 });
@@ -1385,7 +1470,7 @@ async function loadState(preservePending) {
 		document.documentElement.style.setProperty(`--tile-color-${i}`, state.colors[i] || '#ffe49f');
 	}
 	if (state.mySlot !== null) {
-		document.documentElement.style.setProperty('--my-tile-color', state.colors[state.mySlot]);
+		document.body.style.setProperty('--my-tile-color', `var(--tile-color-${state.mySlot})`);
 	}
 	state.bagCount = s.bag_count;
 	state.lastPlayer = s.last_player;
@@ -1404,6 +1489,10 @@ async function loadState(preservePending) {
 	renderScores();
 	renderInfoPanel();
 	renderTurnState();
+	if (WIDE.matches) {
+		renderHistory();
+		renderBag();
+	}
 	syncAppPadding();
 
 	const newSig = `${state.lastPlayer}|${state.lastAction}|${(state.lastWords||[]).join(',')}`;
@@ -1827,6 +1916,7 @@ document.getElementById('btn-submit').addEventListener('click', async () => {
 		return;
 	}
 	state.pending = [];
+	cursor = null;
 	clearMessage();
 	if (placedCount === 7) soundBingo();
 	else soundPlayWord();
@@ -1843,6 +1933,7 @@ document.getElementById('btn-recall').addEventListener('click', () => {
 		return;
 	}
 	if (state.pending.length > 0) soundRecall();
+	else cursor = null;
 	state.pending = [];
 	state.preview = null;
 	zoomOut();
@@ -1928,42 +2019,46 @@ document.getElementById('btn-menu-challenge').addEventListener('click', async ()
 	await loadState();
 });
 
+function renderHistory() {
+	const list = document.getElementById('history-list');
+	const items = state.history || [];
+	if (items.length === 0) {
+		list.innerHTML = '<div class="history-empty">No moves yet.</div>';
+	} else {
+		list.innerHTML = items.slice().reverse().map((h, idx) => {
+			const n = items.length - idx;
+			const name = h.name || `P${(h.slot ?? 0) + 1}`;
+			let detail = '';
+			if (h.action === 'play') {
+				const wordsText = (h.words || []).join(', ');
+				const sign = h.score >= 0 ? '+' : '';
+				detail = `<span class="history-words">${escapeHtml(wordsText)}</span><span class="history-points">${sign}${h.score}</span>`;
+			} else if (h.action === 'pass') {
+				detail = `<span class="history-action">passed</span>`;
+			} else if (h.action === 'swap') {
+				detail = `<span class="history-action">swapped tiles</span>`;
+			} else if (h.action === 'forfeit') {
+				detail = `<span class="history-action">forfeited</span>`;
+			} else {
+				detail = `<span class="history-action">${escapeHtml(h.action)}</span>`;
+			}
+			return `<div class="history-row history-slot-${h.slot}">
+				<span class="history-num">#${n}</span>
+				<span class="history-name">${escapeHtml(name)}</span>
+				${detail}
+				<span class="history-total">= ${h.total_after}</span>
+			</div>`;
+		}).join('');
+	}
+}
+
 (function setupHistoryButton() {
 	const btn = document.getElementById('btn-history');
 	const overlay = document.getElementById('history-overlay');
-	const list = document.getElementById('history-list');
 	const closeBtn = document.getElementById('btn-history-close');
-	if (!btn || !overlay || !list) return;
+	if (!btn || !overlay) return;
 	function open() {
-		const items = state.history || [];
-		if (items.length === 0) {
-			list.innerHTML = '<div class="history-empty">No moves yet.</div>';
-		} else {
-			list.innerHTML = items.slice().reverse().map((h, idx) => {
-				const n = items.length - idx;
-				const name = h.name || `P${(h.slot ?? 0) + 1}`;
-				let detail = '';
-				if (h.action === 'play') {
-					const wordsText = (h.words || []).join(', ');
-					const sign = h.score >= 0 ? '+' : '';
-					detail = `<span class="history-words">${escapeHtml(wordsText)}</span><span class="history-points">${sign}${h.score}</span>`;
-				} else if (h.action === 'pass') {
-					detail = `<span class="history-action">passed</span>`;
-				} else if (h.action === 'swap') {
-					detail = `<span class="history-action">swapped tiles</span>`;
-				} else if (h.action === 'forfeit') {
-					detail = `<span class="history-action">forfeited</span>`;
-				} else {
-					detail = `<span class="history-action">${escapeHtml(h.action)}</span>`;
-				}
-				return `<div class="history-row history-slot-${h.slot}">
-					<span class="history-num">#${n}</span>
-					<span class="history-name">${escapeHtml(name)}</span>
-					${detail}
-					<span class="history-total">= ${h.total_after}</span>
-				</div>`;
-			}).join('');
-		}
+		renderHistory();
 		overlay.classList.remove('hidden');
 	}
 	btn.addEventListener('click', open);
@@ -2053,6 +2148,7 @@ const nameInput = document.getElementById('name-input');
 const nameError = document.getElementById('name-error');
 
 function showLanding() {
+	cursor = null;
 	landingOverlay.classList.remove('hidden');
 	joinOverlay.classList.add('hidden');
 	nameOverlay.classList.add('hidden');
@@ -2642,8 +2738,10 @@ function fmtDuration(secs) {
 	return `${m}m ${s}s`;
 }
 
+let renderedChat = '';
 function renderChat() {
 	if (!state.chat || state.chat.length === 0) {
+		renderedChat = '';
 		chatMessagesEl.innerHTML = '<div class="chat-empty">No messages yet. Say hi!</div>';
 		return;
 	}
@@ -2653,6 +2751,8 @@ function renderChat() {
 		const safeText = escapeHtml(m.text);
 		return `<div class="chat-msg ${cls}"><span class="chat-name">${safeName}:</span>${safeText}</div>`;
 	}).join('');
+	if (html === renderedChat) return; // keep the reader's scroll position until something new arrives
+	renderedChat = html;
 	chatMessagesEl.innerHTML = html;
 	chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
 }
@@ -3016,7 +3116,7 @@ const bagGrid = document.getElementById('bag-grid');
 const bagTotal = document.getElementById('bag-total');
 const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
-function openBagInspector() {
+function renderBag() {
 	const counts = state.unseenLetters || {};
 	const items = [];
 	for (const letter of ALPHA) {
@@ -3033,19 +3133,88 @@ function openBagInspector() {
 	`).join('');
 	const total = Object.values(counts).reduce((a, b) => a + b, 0);
 	bagTotal.textContent = `${total} unseen tile${total === 1 ? '' : 's'} (${state.isSpectator ? 'bag + all racks' : "bag + other players' racks"})`;
-	bagOverlay.classList.remove('hidden');
 }
 
 const btnMenuBag = document.getElementById('btn-menu-bag');
 if (btnMenuBag) {
 	btnMenuBag.addEventListener('click', () => {
 		menuOverlay.classList.add('hidden');
-		openBagInspector();
+		renderBag();
+		bagOverlay.classList.remove('hidden');
 	});
 }
 bagOverlay.addEventListener('click', (e) => {
 	if (e.target === bagOverlay) bagOverlay.classList.add('hidden');
 });
+
+// On wide screens the history, unseen tiles and chat sit next to the board instead of in popups. Keep the query in step with style.css
+const WIDE = window.matchMedia('(min-width: 1100px) and (min-height: 600px)');
+
+function placePanels() {
+	const [bagHead, chatHead] = document.querySelectorAll('#side-right h2');
+	for (const [bodyId, overlay, sideHead] of [
+		['history-list', document.getElementById('history-overlay'), document.querySelector('#side-left h2')],
+		['bag-body', bagOverlay, bagHead],
+		['chat-body', chatOverlay, chatHead],
+	]) {
+		(WIDE.matches ? sideHead : overlay.querySelector('h2')).after(document.getElementById(bodyId));
+		overlay.classList.add('hidden');
+	}
+	state.chatOpen = WIDE.matches;
+	if (WIDE.matches) {
+		renderHistory();
+		renderBag();
+		renderChat();
+	}
+}
+
+WIDE.addEventListener('change', placePanels);
+placePanels();
+
+const settingsOverlay = document.getElementById('settings-overlay');
+const settingsError = document.getElementById('settings-error');
+const setNotify = document.getElementById('set-notify');
+
+function reducedEffects() {
+	const saved = localStorage.getItem('scrabble_reduced');
+	return saved === null ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : saved === '1';
+}
+
+function applySettings() {
+	document.documentElement.classList.toggle('reduced-effects', reducedEffects());
+	document.documentElement.classList.toggle('colorblind', localStorage.getItem('scrabble_colorblind') === '1');
+	document.getElementById('set-sound').checked = soundsEnabled();
+	setNotify.checked = notifyEnabled();
+	document.getElementById('set-reduced').checked = reducedEffects();
+	document.getElementById('set-colorblind').checked = localStorage.getItem('scrabble_colorblind') === '1';
+}
+
+for (const [id, key] of [['set-sound', 'scrabble_sound'], ['set-reduced', 'scrabble_reduced'], ['set-colorblind', 'scrabble_colorblind']]) {
+	document.getElementById(id).addEventListener('change', (e) => {
+		localStorage.setItem(key, e.target.checked ? '1' : '0');
+		applySettings();
+	});
+}
+setNotify.addEventListener('change', async () => {
+	const on = setNotify.checked && await requestNotifyPermission();
+	settingsError.textContent = setNotify.checked && !on ? 'Notifications are blocked in this browser' : '';
+	localStorage.setItem('scrabble_notify', on ? '1' : '0');
+	applySettings();
+});
+function openSettings() {
+	settingsError.textContent = '';
+	settingsOverlay.classList.remove('hidden');
+}
+document.getElementById('btn-show-settings').addEventListener('click', openSettings);
+document.getElementById('btn-menu-settings').addEventListener('click', () => {
+	menuOverlay.classList.add('hidden');
+	openSettings();
+});
+document.getElementById('btn-settings-close').addEventListener('click', () => settingsOverlay.classList.add('hidden'));
+settingsOverlay.addEventListener('click', (e) => {
+	if (e.target === settingsOverlay) settingsOverlay.classList.add('hidden');
+});
+applySettings();
 
 const menuOverlay = document.getElementById('menu-overlay');
 const btnMenu = document.getElementById('btn-menu');
