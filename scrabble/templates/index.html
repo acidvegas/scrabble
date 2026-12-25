@@ -167,6 +167,7 @@
 						<button class="players-opt selected" data-value="2" aria-label="2 players">2</button>
 						<button class="players-opt" data-value="3" aria-label="3 players">3</button>
 						<button class="players-opt" data-value="4" aria-label="4 players">4</button>
+						<button class="players-opt" id="teams-opt" data-value="4" data-teams="1" aria-label="Two teams of 2">2v2</button>
 					</div>
 				</div>
 				<p class="option-note hidden" id="option-note"></p>
@@ -253,6 +254,18 @@
 		</div>
 	</div>
 
+	<div id="team-overlay" class="overlay hidden">
+		<div class="overlay-box">
+			<h2>Pick a team</h2>
+			<p>Partners share a score and take turns with the other team.</p>
+			<div class="landing-buttons">
+				<button class="btn team-pick team-0" data-team="0"></button>
+				<button class="btn team-pick team-1" data-team="1"></button>
+				<button class="btn btn-cancel" data-team="">Cancel</button>
+			</div>
+		</div>
+	</div>
+
 	<div id="name-overlay" class="overlay hidden">
 		<div class="overlay-box">
 			<h2>Change Name</h2>
@@ -328,6 +341,7 @@
 			<div id="chat-body">
 				<div id="chat-messages" class="chat-messages"></div>
 				<div class="chat-input-row">
+					<button type="button" id="btn-chat-to" class="chat-to hidden" aria-pressed="false" title="Who sees your message">All</button>
 					<input type="text" id="chat-input" aria-label="Chat message" maxlength="100" placeholder="Say something">
 					<button class="btn btn-ready chat-send-btn" id="btn-chat-send">Send</button>
 				</div>

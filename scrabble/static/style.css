@@ -308,6 +308,7 @@ input:focus-visible,
 	margin-top: 6px;
 }
 .players-options + .mode-label { margin-top: 12px; }
+.players-opt:disabled { opacity: 0.4; cursor: default; }
 .option-note { margin-top: 10px; font-size: 11px; color: #8a8aa8; }
 .option-note.hidden { display: none; }
 
@@ -1608,9 +1609,30 @@ html.party-mode {
 	margin-right: 5px;
 }
 
+.chat-msg.team-only { background: rgba(77, 209, 122, 0.12); border-radius: 6px; padding: 2px 6px; }
 .chat-msg.mine .chat-name { color: #4dd17a; }
 .chat-msg.theirs .chat-name { color: #ffae41; }
 .chat-empty { color: #6a6a80; font-style: italic; text-align: center; padding: 20px 0; }
+
+.chat-to {
+	flex-shrink: 0;
+	padding: 0 10px;
+	border-radius: 8px;
+	border: 1px solid rgba(255, 255, 255, 0.15);
+	background: rgba(255, 255, 255, 0.05);
+	color: #b0b0c8;
+	font: inherit;
+	font-size: 12px;
+	font-weight: bold;
+	cursor: pointer;
+}
+.chat-to.hidden { display: none; }
+.chat-to[aria-pressed="true"] { background: #1f8a45; color: white; }
+
+.team-pick { color: white; }
+.team-pick.team-0 { background: linear-gradient(90deg, #ff5e8a, #ff8fb1); }
+.team-pick.team-1 { background: linear-gradient(90deg, #8fb1ff, #5e8aff); }
+.team-pick:disabled { opacity: 0.4; }
 
 .chat-input-row {
 	display: flex;
@@ -1713,6 +1735,7 @@ body.is-spectator #turn-indicator::after { content: ' (spectating)'; opacity: 0.
 body.is-spectator .rack-wrap { min-height: 0; padding: 6px 8px; }
 
 .endgame-row {
+	gap: 12px;
 	display: flex;
 	justify-content: space-between;
 	padding: 6px 0;

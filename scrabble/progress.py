@@ -270,6 +270,12 @@ def profile(uid) -> tuple:
 	return style, level_for(xp), title_name(data.get('title'))
 
 
+def side_of(game: dict, slot: int) -> int:
+	'''The side a seat plays for: its team in a 2v2 game, where partners sit across from each other, or else itself.'''
+
+	return slot % 2 if game.get('teams') else slot
+
+
 def title_name(tid: str) -> str:
 	'''The text of a title, or None.'''
 
@@ -446,7 +452,7 @@ def _record_human_game(room: dict, reason: str):
 	uids = [(room.get('user_ids') or [])[i] or (room.get('quit_user_ids') or {}).get(str(i)) for i in seats]
 	quit_slots = set(game.get('forfeited_slots') or []) | {i for i in seats if reason == 'inactive' and game['missed_turns'][i] >= 3}
 	played = [i for i in seats if i != game.get('ai_slot') and ips[i] and track(game, i).get('plays', 0) >= HUMAN_MIN_PLAYS]
-	winner = (game.get('final_summary') or {}).get('winner')
+	winners = game['final_summary']['winners']
 	today = time.strftime('%Y-%m-%d', time.gmtime())
 	for slot in played:
 		uid = uids[slot]
@@ -456,7 +462,7 @@ def _record_human_game(room: dict, reason: str):
 			with db_connect() as conn:
 				xp, style, c = _load(conn, uid)
 				seen = c.get('versus', {}) if c.get('versus_day') == today else {}
-				rivals = {i: [f'u{uids[i]}'] * bool(uids[i]) + [hash_token(ips[i])[:16]] for i in played if i != slot and ips[i] != ips[slot] and uids[i] != uid}
+				rivals = {i: [f'u{uids[i]}'] * bool(uids[i]) + [hash_token(ips[i])[:16]] for i in played if side_of(game, i) != side_of(game, slot) and ips[i] != ips[slot] and uids[i] != uid}
 				counted = [keys for keys in rivals.values() if max(seen.get(k, 0) for k in keys) < HUMAN_DAILY]
 				if not counted:
 					continue
@@ -464,7 +470,7 @@ def _record_human_game(room: dict, reason: str):
 					seen[k] = seen.get(k, 0) + 1
 				before = extras({**c, 'level': level_for(xp)})
 				c['versus'], c['versus_day'] = seen, today
-				g = _summary(game, slot, max(rivals, key=lambda i: game['scores'][i]), reason, winner == slot)
+				g = _summary(game, slot, max(rivals, key=lambda i: game['scores'][i]), reason, slot in winners)
 				g.update({'raw_diff': HUMAN_DIFF, 'diff': HUMAN_DIFF, 'stacker': False, 'score': min(g['score'], track(game, slot).get('points', 0))}) # unchallenged bluffs earn nothing
 				gained = game_xp(g)
 				xp += gained

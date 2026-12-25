@@ -554,10 +554,13 @@ def create_room():
 	except (OverflowError, TypeError, ValueError):
 		max_players = 2
 	max_players = max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, max_players))
+	teams = bool(data.get('teams')) and not vs_computer
+	if teams:
+		max_players = 4
 	rid, token = open_room(new_room(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode,
 						   transparent_mode=transparent_mode, vs_computer=vs_computer, ai_difficulty=ai_difficulty,
 						   ai_style=ai_style, size=pick(data, 'size', CLASSIC_BOARDS, BOARD_SIZE), turn_seconds=pick(data, 'turn_seconds', TURN_SECONDS, SPEED_TURN_SECONDS),
-						   max_turns=pick(data, 'max_turns', TURN_COUNTS, SPEED_MAX_TURNS)), user_id, name)
+						   max_turns=pick(data, 'max_turns', TURN_COUNTS, SPEED_MAX_TURNS), teams=teams), user_id, name)
 	if vs_computer:
 		ai_slot = get_ai_slot(rooms[rid]['game'])
 		rooms[rid]['players'][AI_TOKEN] = ai_slot
@@ -607,7 +610,13 @@ def join_room():
 		return jsonify({'error': 'Room is full'}), 403
 	if user_id is None and name_taken(raw_name):
 		return jsonify({'error': NAME_TAKEN}), 409
-	slot = next(i for i in range(max_players) if i not in occupied_slots)
+	free = [i for i in range(max_players) if i not in occupied_slots]
+	if room['game'].get('teams'):
+		wanted = [i for i in free if i % 2 == data.get('team')]
+		if not wanted and (data.get('team') is not None or len({i % 2 for i in free}) == 2):
+			return jsonify({'teams': [{'names': [room['names'][i] for i in (side, side + 2) if i in occupied_slots], 'full': not any(i % 2 == side for i in free)} for side in (0, 1)]})
+		free = wanted or free
+	slot = free[0]
 	name = raw_name or f'P{slot + 1}'
 	token = secrets.token_urlsafe(16)
 	room['players'][token] = slot
@@ -823,7 +832,8 @@ def state():
 		'names': room['names'],
 		'user_ids': user_ids,
 		'colors': room['colors'],
-		'chat': room['chat'],
+		'teams': bool(game.get('teams')),
+		'chat': [m for m in room['chat'] if m.get('team') is None or (not is_spectator and m['team'] == slot % 2)],
 		'speed_mode': bool(game.get('speed_mode')),
 		'challenge_mode': bool(game.get('challenge_mode')),
 		'transparent_mode': bool(game.get('transparent_mode')),
@@ -1209,7 +1219,7 @@ def rematch():
 		room['game'] = new_game(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode,
 								 transparent_mode=transparent_mode, vs_computer=vs_computer, ai_difficulty=ai_difficulty,
 								 ai_style=ai_style, solo=room.get('solo'), size=len(game['board']), turn_seconds=game.get('turn_seconds', SPEED_TURN_SECONDS),
-								 max_turns=game.get('max_turns', SPEED_MAX_TURNS))
+								 max_turns=game.get('max_turns', SPEED_MAX_TURNS), teams=game.get('teams', False))
 		room['game']['started_at'] = time.time()
 		if speed:
 			start_clock(room['game'])
@@ -1242,6 +1252,17 @@ def forfeit():
 		delete_room_persisted(rid)
 		notify_room(rid)
 		return jsonify({'ok': True})
+	if game.get('teams') and not game['game_over'] and len(filled_slots(room)) < game['max_players']:
+		# A 2v2 game that is still filling up goes back to waiting for this seat
+		for token in [t for t, s in room['players'].items() if s == slot]:
+			del room['players'][token]
+		room['names'][slot] = ''
+		for key, empty in (('user_ids', None), ('seat_ips', None), ('styles', progress.DEFAULT_STYLE), ('levels', None), ('titles', None)):
+			if key in room:
+				room[key][slot] = empty
+		save_room(rid, room)
+		notify_room(rid)
+		return jsonify({'ok': True})
 	if game and not game['game_over']:
 		forfeited = set(game.get('forfeited_slots', []) or [])
 		max_players = game.get('max_players', 2)
@@ -1271,8 +1292,8 @@ def forfeit():
 		if was_current:
 			advance_turn(game)
 		record_history(room, slot, 'forfeit')
-		if active_before <= 2:
-			# After this forfeit only one active player remains — end the game
+		if active_before <= 2 or game.get('teams'):
+			# After this forfeit only one active player remains, or a team is short a player — end the game
 			try:
 				finalize_game(room, 'forfeit', forced_winner=highest_active_other(game, slot))
 			except Exception as e:
@@ -1309,6 +1330,9 @@ def post_chat():
 
 	now = time.time()
 	is_spectator = slot == SPECTATOR_SLOT
+	to_team = bool(data.get('team'))
+	if to_team and (is_spectator or not game.get('teams')):
+		return jsonify({'error': 'No team to send that to'}), 400
 	max_players = room['game'].get('max_players', 2)
 	if is_spectator:
 		token = (request.get_json(silent=True) or {}).get('player_token') or ''
@@ -1343,6 +1367,7 @@ def post_chat():
 		'slot': slot,
 		'name': chat_name,
 		'spectator': is_spectator,
+		'team': slot % 2 if to_team else None, # only this team sees it
 		'text': text,
 		'at': int(time.time()),
 	})

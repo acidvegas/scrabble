@@ -248,6 +248,69 @@ class TestApp(unittest.TestCase):
 		self.assertEqual([len(self.pair(size=bad)[0]['game']['board']) for bad in (11.0, 16, '21', [11], None)], [11, 15, 15, 15, 15])
 
 
+	def team_room(self, **options) -> tuple:
+		'''Create a full 2v2 room and return (room, one seat per player in turn order).'''
+
+		server.rooms.clear()
+		first, _ = self.call('/create_room', {'name': 'A', 'teams': True, **options})
+		seats    = [first] + [self.call('/join_room', {'room_id': first['room_id'], 'name': name, 'team': team})[0] for name, team in (('B', 1), ('C', 0), ('D', 1))]
+		return server.rooms[first['room_id']], *[{'room_id': s['room_id'], 'player_token': s['player_token']} for s in seats]
+
+
+	def test_team_seats(self):
+		'''Players pick a team while both have space, get the last seats without asking, and leaving before the start frees the seat.'''
+
+		first, _ = self.call('/create_room', {'name': 'A', 'teams': True, 'max_players': 2})
+		rid      = first['room_id']
+		join     = lambda name, **kw: self.call('/join_room', {'room_id': rid, 'name': name, **kw})[0]
+		self.assertEqual(first['max_players'], 4)
+		self.assertEqual(join('B'), {'teams': [{'names': ['A'], 'full': False}, {'names': [], 'full': False}]})
+		b = join('B', team=0)
+		self.assertEqual(b['player_slot'], 2)
+		self.assertEqual(join('C', team=0), {'teams': [{'names': ['A', 'B'], 'full': True}, {'names': [], 'full': False}]})
+		self.call('/forfeit', {'room_id': rid, 'player_token': b['player_token']})
+		game_ = server.rooms[rid]['game']
+		self.assertEqual((game_['game_over'], game_['forfeited_slots'], server.rooms[rid]['names'][2]), (False, [], ''))
+		self.assertEqual([join('C', team=1)['player_slot'], join('D', team=1)['player_slot'], join('E')['player_slot']], [1, 3, 2])
+		self.assertFalse(self.call('/create_room', {'name': 'A', 'teams': True, 'vs_computer': True})[0]['max_players'] == 4)
+
+
+	def test_team_results(self):
+		'''Partners win and lose together on their combined score, and one of them leaving gives the game to the other team.'''
+
+		room, *seats = self.team_room()
+		room['user_ids'] = [9301, 9302, 9303, 9304]
+		room['game'].update({'scores': [10, 90, 100, 15], 'moves': [5, 5, 5, 5]})
+		with mock.patch.object(storage, '_record_user_game_end') as record:
+			game.finalize_game(room, 'passes')
+		self.assertEqual([c.args for c in record.call_args_list], [(9301, 'win'), (9302, 'loss'), (9303, 'win'), (9304, 'loss')])
+		self.assertEqual((room['game']['final_summary']['winner'], room['game']['final_summary']['winners']), (0, [0, 2]))
+		for seat in seats:
+			self.call('/rematch', seat)
+		self.assertTrue(room['game']['teams'] and not room['game']['game_over'])
+		room['game'].update({'scores': [50, 50, 60, 60]})
+		game.finalize_game(room, 'passes')
+		self.assertEqual((room['game']['game_result'], room['game']['final_summary']['winners']), ('draw', []))
+		room, _a, _b, c, _d = self.team_room()
+		room['game']['scores'] = [300, 0, 0, 5]
+		self.call('/forfeit', c)
+		self.assertEqual((room['game']['game_over'], room['game']['final_summary']['winners']), (True, [1, 3]))
+
+
+	def test_team_chat(self):
+		'''Team messages reach only the two partners, and nobody else can send one.'''
+
+		room, a, b, c, d = self.team_room()
+		w, _ = self.call('/watch_room', {'room_id': a['room_id'], 'name': 'W'})
+		self.assertEqual(self.call('/chat', {**a, 'text': 'secret', 'team': True})[1], 200)
+		self.assertEqual(self.call('/chat', {**a, 'text': 'hello'})[1], 200)
+		seen = [[m['text'] for m in self.state(seat)['chat']] for seat in (a, b, c, d, w)]
+		self.assertEqual(seen, [['secret', 'hello'], ['hello'], ['secret', 'hello'], ['hello'], ['hello']])
+		self.assertEqual(self.call('/chat', {'room_id': a['room_id'], 'player_token': w['player_token'], 'text': 'x', 'team': True})[1], 400)
+		_room, a, _b = self.pair()
+		self.assertEqual(self.call('/chat', {**a, 'text': 'x', 'team': True})[1], 400)
+
+
 	def test_speed_options(self):
 		'''A Speed room uses the clock and the number of turns it was made with, and falls back to 60 seconds and 5 turns.'''
 

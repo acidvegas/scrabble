@@ -408,9 +408,9 @@ def record_game_end(room, reason):
 		meta_increment(f'total_games_{mode}')
 	top_key = f'top_game_{mode}'
 	# Determine per-slot game result
-	summary = game.get('final_summary') or {}
-	winner = summary.get('winner')
-	is_draw = game.get('game_result') == 'draw' or winner is None
+	summary = game['final_summary']
+	winners = summary['winners']
+	is_draw = not winners
 	for slot in range(max_players):
 		s = game['scores'][slot]
 		name = room['names'][slot] or f'P{slot + 1}'
@@ -418,19 +418,19 @@ def record_game_end(room, reason):
 		if uid:
 			if is_draw:
 				_record_user_game_end(uid, 'draw')
-			elif winner == slot:
+			elif slot in winners:
 				_record_user_game_end(uid, 'win')
 			else:
 				_record_user_game_end(uid, 'loss')
 		if not uid:
 			continue
 		push_arcade_stats(uid)
-		if not is_draw and winner == slot:
+		if slot in winners:
 			push_arcade_event(uid, 'win', f'won a Scrabble game with {s} points')
 		others = [(room['names'][i] or f'P{i + 1}', game['scores'][i], user_ids[i] if i < len(user_ids) else None) for i in range(max_players) if i != slot]
 		top_other = max(others, key=lambda x: x[1]) if others else (None, 0, None)
 		top_game = meta_get(top_key)
-		if len(game['board']) == BOARD_SIZE and (top_game is None or s > top_game.get('score', 0)):
+		if len(game['board']) == BOARD_SIZE and not game.get('teams') and (top_game is None or s > top_game.get('score', 0)):
 			meta_set(top_key, {
 				'player': name,
 				'user_id': uid,

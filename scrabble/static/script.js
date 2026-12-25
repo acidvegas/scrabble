@@ -752,7 +752,24 @@ function renderRack() {
 	syncAppPadding();
 }
 
+// Names of the two partners on a team
+function teamName(names, team) {
+	return [team, team + 2].map(i => names[i] || `P${i + 1}`).join(' & ');
+}
+
 function renderScores() {
+	document.getElementById('btn-chat-to').classList.toggle('hidden', !state.teams || state.isSpectator);
+	if (state.teams) {
+		const totals = [0, 1].map(t => state.scores[t] + state.scores[t + 2]);
+		const sum = totals[0] + totals[1];
+		document.getElementById('score-bar').innerHTML = totals.map((sc, t) => {
+			const label = `<span class="player-label">${escapeHtml(teamName(state.names, t))}</span>`;
+			const score = `<span class="player-score">${sc}</span>`;
+			return `<div class="score-half p${t}${state.current % 2 === t ? ' active' : ''}" style="flex-basis:${sum === 0 ? 50 : sc / sum * 100}%">${t ? score + label : label + score}</div>`;
+		}).join('');
+		document.getElementById('player-titles').innerHTML = '';
+		return;
+	}
 	const nAll = Math.max(1, Math.min(4, state.maxPlayers || (state.scores ? state.scores.length : 2)));
 	const forfeited = new Set(state.forfeitedSlots || []);
 	const activeSlots = [];
@@ -1463,6 +1480,7 @@ async function loadState(preservePending) {
 	state.tileOwners = s.tile_owners || [];
 	state.colors = s.colors || ['#ffe49f', '#ffe49f', '#ffe49f', '#ffe49f'];
 	state.maxPlayers = s.max_players || 2;
+	state.teams = !!s.teams;
 	state.moves = s.moves || [0, 0];
 	state.chat = s.chat || [];
 	state.userIds = s.user_ids || [];
@@ -1668,6 +1686,7 @@ function renderModeInfo() {
 		const label = state.aiStyle === 'stacker' ? 'VS STACKER' : `VS CPU · DIFF ${state.aiDifficulty}`;
 		chips.push(`<span class="mode-chip mode-chip-ai">${label}</span>`);
 	}
+	if (state.teams) chips.push('<span class="mode-chip mode-chip-base">2V2</span>');
 	if (state.challengeMode) chips.push(`<span class="mode-chip mode-chip-challenge">CHALLENGE</span>`);
 	if (state.speedMode) chips.push(`<span class="mode-chip mode-chip-speed">SPEED ${state.turnSeconds}s</span>`);
 	if (state.transparentMode) chips.push(`<span class="mode-chip mode-chip-transparent">TRANSPARENT</span>`);
@@ -2091,7 +2110,7 @@ if (btnMenuLobby) {
 }
 
 document.getElementById('btn-menu-forfeit').addEventListener('click', async () => {
-	if (!confirm({ daily: 'Leave the puzzle? You can start it again today if you have not played.', attack: 'End this run? The score you have so far counts.' }[state.solo] || 'Leave this game? If it is still active, your opponent wins.')) return;
+	if (!confirm({ daily: 'Leave the puzzle? You can start it again today if you have not played.', attack: 'End this run? The score you have so far counts.' }[state.solo] || (state.teams && state.isFull ? 'Leave this game? If it is still active, the other team wins.' : 'Leave this game? If it is still active, your opponent wins.'))) return;
 	menuOverlay.classList.add('hidden');
 	try {
 		await fetch('/forfeit', {
@@ -2256,7 +2275,7 @@ function requireLandingName() {
 	return name;
 }
 
-const roomOptions = { max_players: 2, size: 15, turn_seconds: 60, max_turns: 5 };
+const roomOptions = { max_players: 2, size: 15, turn_seconds: 60, max_turns: 5, teams: false };
 const speedCheckbox = document.getElementById('speed-checkbox');
 
 // Say what a non-standard choice gives up
@@ -2274,6 +2293,7 @@ document.querySelectorAll('.players-opt').forEach(btn => {
 		btn.parentElement.querySelectorAll('.players-opt').forEach(b => b.classList.remove('selected'));
 		btn.classList.add('selected');
 		roomOptions[btn.parentElement.dataset.option] = parseInt(btn.dataset.value, 10);
+		if (btn.parentElement.dataset.option === 'max_players') roomOptions.teams = btn.id === 'teams-opt';
 		renderOptionNote();
 	});
 });
@@ -2702,6 +2722,7 @@ function refreshAuthStatus() {
 	const stackerWrap = document.getElementById('stacker-toggle-wrap');
 	const stackerCb = document.getElementById('stacker-checkbox');
 	if (!cb || !playersPicker || !diffPicker) return;
+	const teamsOpt = document.getElementById('teams-opt');
 	const otherToggles = ['challenge-checkbox', 'transparent-checkbox']
 		.map(id => document.getElementById(id)).filter(Boolean);
 	function refresh() {
@@ -2709,6 +2730,8 @@ function refreshAuthStatus() {
 		// Players picker stays visible in AI mode — 2P = you vs AI, 3-4P = humans + AI joining together
 		if (stackerWrap) stackerWrap.classList.toggle('hidden', !on);
 		if (!on && stackerCb) stackerCb.checked = false;
+		teamsOpt.disabled = on;
+		if (on && roomOptions.teams) teamsOpt.previousElementSibling.click();
 		const stack = !!(on && stackerCb && stackerCb.checked);
 		// In stacker mode, difficulty is locked at 100 so we hide the slider entirely
 		diffPicker.classList.toggle('hidden', !on || stack);
@@ -2856,15 +2879,46 @@ soloPlay.addEventListener('click', async () => {
 	soloPlay.disabled = false;
 });
 
-async function joinByRoomId(rid, name) {
+// Resolves to the team picked for a 2v2 room, or null
+function pickTeam(teams) {
+	const overlay = document.getElementById('team-overlay');
+	overlay.classList.remove('hidden');
+	return new Promise(resolve => {
+		overlay.querySelectorAll('button').forEach(btn => {
+			const team = teams[btn.dataset.team];
+			if (team) {
+				btn.textContent = team.names.length ? `Join ${team.names.join(' & ')}` : 'Join the empty team';
+				btn.disabled = team.full;
+			}
+			btn.onclick = () => {
+				overlay.classList.add('hidden');
+				resolve(team ? Number(btn.dataset.team) : null);
+			};
+		});
+	});
+}
+
+// Ask for a seat, letting the player pick a team when the room has two to choose from. Null when they cancel
+async function requestSeat(rid, name) {
 	const body = { room_id: rid, name };
 	if (state.authToken) body.auth_token = state.authToken;
-	const r = await fetch('/join_room', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(body),
-	});
-	const data = await r.json();
+	while (true) {
+		const r = await fetch('/join_room', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body),
+		});
+		const data = await r.json();
+		if (!data.teams) return { r, data };
+		body.team = await pickTeam(data.teams);
+		if (body.team === null) return null;
+	}
+}
+
+async function joinByRoomId(rid, name) {
+	const seat = await requestSeat(rid, name);
+	if (!seat) return null;
+	const { r, data } = seat;
 	if (r.status === 409) { // the name is taken: keep the room link so another name can be tried
 		landingError.textContent = data.error;
 		announce(data.error);
@@ -2973,7 +3027,8 @@ function renderChat() {
 		const cls = m.slot === state.mySlot ? 'mine' : 'theirs';
 		const safeName = avatarHtml(m.spectator ? null : state.userIds[m.slot]) + escapeHtml(m.name);
 		const safeText = escapeHtml(m.text);
-		return `<div class="chat-msg ${cls}"><span class="chat-name">${safeName}:</span>${safeText}</div>`;
+		const team = m.team == null ? '' : ' team-only';
+		return `<div class="chat-msg ${cls}${team}"><span class="chat-name">${safeName}${team && ' (team)'}:</span>${safeText}</div>`;
 	}).join('');
 	if (html === renderedChat) return; // keep the reader's scroll position until something new arrives
 	renderedChat = html;
@@ -3013,6 +3068,14 @@ chatOverlay.addEventListener('click', (e) => {
 	if (e.target === chatOverlay) closeChat();
 });
 
+const chatToBtn = document.getElementById('btn-chat-to');
+chatToBtn.addEventListener('click', () => {
+	const team = chatToBtn.textContent === 'All';
+	chatToBtn.textContent = team ? 'Team' : 'All';
+	chatToBtn.setAttribute('aria-pressed', team);
+	chatInput.focus();
+});
+
 document.getElementById('btn-chat-send').addEventListener('click', async () => {
 	const text = (chatInput.value || '').trim().slice(0, 100);
 	if (!text) return;
@@ -3021,7 +3084,7 @@ document.getElementById('btn-chat-send').addEventListener('click', async () => {
 	const r = await fetch('/chat', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ ...authParams(), text }),
+		body: JSON.stringify({ ...authParams(), text, team: state.teams && chatToBtn.textContent === 'Team' }),
 	});
 	if (r.ok) {
 		chatInput.value = '';
@@ -3048,13 +3111,14 @@ function showEndGame() {
 	if (!f) return;
 	let title = 'Game Over';
 	let winnerLine = '';
+	const winners = f.winners || [f.winner]; // games that ended before teams existed have no list
 	if (f.winner === null) {
 		title = f.reason === 'passes' ? 'Game ended — everyone passed' : 'Draw';
 		winnerLine = `<div class="endgame-winner">It's a draw</div>`;
 	} else {
-		const winName = f.names[f.winner] || `P${f.winner + 1}`;
-		if (state.mySlot !== null) title = f.winner === state.mySlot ? 'You won!' : 'You lost';
-		winnerLine = `<div class="endgame-winner">${escapeHtml(winName)} wins</div>`;
+		const winName = f.teams ? teamName(f.names, f.winner % 2) : f.names[f.winner] || `P${f.winner + 1}`;
+		if (state.mySlot !== null) title = winners.includes(state.mySlot) ? 'You won!' : 'You lost';
+		winnerLine = `<div class="endgame-winner">${escapeHtml(winName)} win${f.teams ? '' : 's'}</div>`;
 	}
 	const solo = f.solo;
 	const soloRow = (label, value) => `<div class="endgame-row"><span class="lbl">${label}</span><span class="val">${value}</span></div>`;
@@ -3082,9 +3146,15 @@ function showEndGame() {
 	};
 	const reasonText = reasonMap[f.reason] || f.reason;
 	const rowList = f.scores.map((sc, i) => {
-		const cls = f.winner === null ? '' : (f.winner === i ? 'win' : 'lose');
+		const cls = f.winner === null ? '' : (winners.includes(i) ? 'win' : 'lose');
 		return `<div class="endgame-row"><span class="lbl">${avatarHtml(state.userIds[i])}${escapeHtml(f.names[i] || 'P' + (i + 1))}</span><span class="val ${cls}">${sc}</span></div>`;
 	});
+	if (f.teams) {
+		for (const t of [1, 0]) {
+			const cls = f.winner === null ? '' : (winners.includes(t) ? 'win' : 'lose');
+			rowList.unshift(`<div class="endgame-row"><span class="lbl">${escapeHtml(teamName(f.names, t))}</span><span class="val ${cls}">${f.scores[t] + f.scores[t + 2]}</span></div>`);
+		}
+	}
 	rowList.push(`<div class="endgame-row"><span class="lbl">Moves</span><span class="val">${(f.moves || []).reduce((a, b) => a + b, 0)}</span></div>`);
 	if (f.challenge_mode && Array.isArray(f.bluffs)) {
 		const bonus = Array.isArray(f.bluff_bonus) ? f.bluff_bonus : [];
@@ -3285,14 +3355,9 @@ document.getElementById('btn-join-confirm').addEventListener('click', async () =
 		joinError.textContent = 'Room code must be 4 chars (a-z 2-9, no 0/o/1/l/i)';
 		return;
 	}
-	const joinBody = { room_id: rid, name: state.playerName };
-	if (state.authToken) joinBody.auth_token = state.authToken;
-	const r = await fetch('/join_room', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(joinBody),
-	});
-	const data = await r.json();
+	const seat = await requestSeat(rid, state.playerName);
+	if (!seat) return;
+	const { r, data } = seat;
 	if (!r.ok) {
 		if (r.status === 403 && (data.error || '').toLowerCase().includes('full')) {
 			joinOverlay.classList.add('hidden');

@@ -104,13 +104,16 @@ def finalize_game(room, reason, forced_winner=None):
 		eligible = [i for i in range(max_players) if i not in forfeited]
 		if not eligible:
 			eligible = list(range(max_players))
-		best = max(eligible, key=lambda i: game['scores'][i])
-		ties = [i for i in eligible if game['scores'][i] == game['scores'][best]]
-		if len(ties) > 1:
+		totals = {}
+		for i in eligible:
+			side = progress.side_of(game, i)
+			totals[side] = totals.get(side, 0) + game['scores'][i]
+		best = [side for side, total in totals.items() if total == max(totals.values())]
+		if len(best) > 1:
 			winner = None
 			game['game_result'] = 'draw'
 		else:
-			winner = best
+			winner = best[0] # a team's number is also its first seat
 			game['game_result'] = 'win'
 	duration = 0
 	if game['started_at']:
@@ -118,6 +121,8 @@ def finalize_game(room, reason, forced_winner=None):
 	game['final_summary'] = {
 		'reason': reason,
 		'winner': winner,
+		'winners': [i for i in range(max_players) if winner is not None and progress.side_of(game, i) == progress.side_of(game, winner)],
+		'teams': bool(game.get('teams')),
 		'names': list(room['names']),
 		'scores': list(game['scores']),
 		'moves': list(game['moves']),
@@ -188,7 +193,7 @@ def highest_active_other(game, loser_slot):
 	best = None
 	best_score = -10 ** 9
 	for i in range(max_players):
-		if i == loser_slot or i in forfeited:
+		if progress.side_of(game, i) == progress.side_of(game, loser_slot) or i in forfeited:
 			continue
 		s = game['scores'][i]
 		if s > best_score:
@@ -224,7 +229,7 @@ def pick_color_set(n):
 
 
 def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, transparent_mode=False,
-			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None, size=BOARD_SIZE, turn_seconds=SPEED_TURN_SECONDS, max_turns=SPEED_MAX_TURNS):
+			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None, size=BOARD_SIZE, turn_seconds=SPEED_TURN_SECONDS, max_turns=SPEED_MAX_TURNS, teams=False):
 	max_players = 1 if solo else max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, int(max_players or 2)))
 	bag = []
 	for letter, count in TILE_SETS[size].items():
@@ -239,6 +244,7 @@ def new_game(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 		'transparent_mode': bool(transparent_mode),
 		'pending_views': {},
 		'max_players': max_players,
+		'teams': bool(teams),
 		'turn_deadline': None,
 		'missed_turns': [0] * max_players,
 		'turn_seconds': turn_seconds,
@@ -301,7 +307,7 @@ def clean_name(raw):
 
 
 def new_room(mode='classic', speed=False, max_players=2, challenge_mode=False, transparent_mode=False,
-			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None, size=BOARD_SIZE, turn_seconds=SPEED_TURN_SECONDS, max_turns=SPEED_MAX_TURNS):
+			 vs_computer=False, ai_difficulty=50, ai_style='score', solo=None, size=BOARD_SIZE, turn_seconds=SPEED_TURN_SECONDS, max_turns=SPEED_MAX_TURNS, teams=False):
 	if vs_computer:
 		challenge_mode = False
 		transparent_mode = False
@@ -309,7 +315,7 @@ def new_room(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 	now = time.time()
 	return {
 		'game': new_game(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode, transparent_mode=transparent_mode,
-						 vs_computer=vs_computer, ai_difficulty=ai_difficulty, ai_style=ai_style, solo=solo, size=size, turn_seconds=turn_seconds, max_turns=max_turns),
+						 vs_computer=vs_computer, ai_difficulty=ai_difficulty, ai_style=ai_style, solo=solo, size=size, turn_seconds=turn_seconds, max_turns=max_turns, teams=teams),
 		'players': {},
 		'names': [''] * max_players,
 		'user_ids': [None] * max_players,

@@ -58,6 +58,7 @@ Players create a room and share its 4-character code. Words are checked against 
 |-------------|--------------------------------------------------------------------------------------------------------|
 | Speed       | 30, 60, 90 or 120 seconds per turn and 5, 10 or 20 turns each. 3 missed turns in a row forfeits        |
 | Challenge   | Any word can be played. The next player can challenge, and invalid plays are taken back                |
+| 2v2         | Two teams of 2 take turns, share a score, and can chat with just their partner. Not against the AI     |
 | Transparent | Other players can see the tiles you are placing before you submit                                      |
 | AI          | Play against the computer at difficulty 1-100, or as "Stacker", which goes for the most words per play |
 
