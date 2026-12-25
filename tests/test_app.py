@@ -83,6 +83,21 @@ class TestApp(unittest.TestCase):
 		return self.client.get(f'/state?room_id={seat["room_id"]}', headers={'X-Player-Token': seat['player_token']}).get_json()
 
 
+	def test_define(self):
+		'''Only words played in the room can be looked up, and a challenge game holds definitions back until it ends.'''
+
+		room, a, _b = self.pair()
+		game.record_history(room, 0, 'play', words=['TIGER'], score=6)
+		def look(word: str) -> tuple:
+			return self.call(f'/define?room_id={a["room_id"]}&word={word}', player_token=a['player_token'])
+		self.assertTrue(look('tiger')[0]['entry']['definition'])
+		self.assertEqual(look('LION')[1], 404)
+		room['game']['challenge_mode'] = True
+		self.assertEqual(look('TIGER')[1], 403)
+		room['game']['game_over'] = True
+		self.assertEqual(look('TIGER')[1], 200)
+
+
 	def test_move_search_budget(self):
 		'''A full move search stops at SEARCH_SECONDS with the moves found so far, and the quick "any move?" check is not cut short.'''
 

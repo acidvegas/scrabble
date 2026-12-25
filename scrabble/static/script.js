@@ -1522,6 +1522,7 @@ async function loadState(preservePending) {
 	renderRack();
 	renderScores();
 	renderInfoPanel();
+	renderRecent();
 	renderTurnState();
 	if (WIDE.matches) {
 		renderHistory();
@@ -1832,17 +1833,19 @@ function renderInfoPanel() {
 function openDefinitions() {
 	if (state.lastWords.length === 0) return;
 	if (lastBox.dataset.clickable !== '1') return;
+	showDefinitions(state.lastWords.map((word, i) => ({ word, entry: (state.lastDefinitions[i] || {}).entry })));
+}
+
+function showDefinitions(items) {
 	defList.innerHTML = '';
-	for (let i = 0; i < state.lastWords.length; i++) {
-		const word = state.lastWords[i];
-		const d = state.lastDefinitions[i];
+	for (const d of items) {
 		const entry = document.createElement('div');
 		entry.className = 'def-modal-entry';
 		const wEl = document.createElement('div');
 		wEl.className = 'def-word';
-		wEl.textContent = word;
+		wEl.textContent = d.word;
 		entry.appendChild(wEl);
-		if (d && d.entry) {
+		if (d.entry) {
 			if (d.entry.partOfSpeech) {
 				const pos = document.createElement('div');
 				pos.className = 'def-pos';
@@ -1865,6 +1868,34 @@ function openDefinitions() {
 }
 
 lastBox.addEventListener('click', openDefinitions);
+
+// Played words in the move lists open their definition. Challenge games hold that back until the end.
+function wordLinks(words) {
+	if (state.challengeMode && !state.gameOver) return escapeHtml(words.join(', '));
+	return words.map(w => `<button class="word-link" type="button" data-word="${escapeHtml(w)}">${escapeHtml(w)}</button>`).join(', ');
+}
+
+document.addEventListener('click', async (e) => {
+	const link = e.target.closest('.word-link');
+	if (!link) return;
+	const r = await fetch(`/define?room_id=${encodeURIComponent(state.roomId)}&word=${encodeURIComponent(link.dataset.word)}`, { headers: { 'X-Player-Token': state.playerToken } });
+	if (r.ok) showDefinitions([await r.json()]);
+});
+
+// The latest moves and the bag, in the space above the board on phones. style.css shows it when there is room and only as many rows as fit.
+function renderRecent() {
+	document.getElementById('recent-moves').innerHTML = state.history.slice(-10).reverse().map(h => {
+		const what = h.action === 'play'
+			? `<span class="recent-words">${wordLinks(h.words)}</span>`
+			: `<span class="recent-words history-action">${escapeHtml({ pass: 'passed', swap: 'swapped tiles', forfeit: 'forfeited' }[h.action] || h.action)}</span>`;
+		const face = avatarHtml(state.userIds[h.slot]) || escapeHtml(h.name[0]);
+		return `<div class="recent-row"><span class="recent-face p${h.slot}">${face}</span>${what}<span class="recent-name">${escapeHtml(h.name)}</span>${h.action === 'play' ? `<span class="history-points">+${h.score}</span>` : ''}</div>`;
+	}).join('') || '<div class="history-empty">No moves yet</div>';
+	const unseen = Object.values(state.unseenLetters).reduce((a, b) => a + b, 0);
+	const total = unseen + state.rack.length + state.board.flat().filter(Boolean).length;
+	document.getElementById('recent-bag-count').textContent = state.bagCount;
+	document.getElementById('recent-bar-fill').style.width = `${100 * state.bagCount / total}%`;
+}
 defOverlay.addEventListener('click', (e) => {
 	if (e.target === defOverlay) defOverlay.classList.add('hidden');
 });
@@ -2066,9 +2097,8 @@ function renderHistory() {
 			const name = h.name || `P${(h.slot ?? 0) + 1}`;
 			let detail = '';
 			if (h.action === 'play') {
-				const wordsText = (h.words || []).join(', ');
 				const sign = h.score >= 0 ? '+' : '';
-				detail = `<span class="history-words">${escapeHtml(wordsText)}</span><span class="history-points">${sign}${h.score}</span>`;
+				detail = `<span class="history-words">${wordLinks(h.words || [])}</span><span class="history-points">${sign}${h.score}</span>`;
 			} else if (h.action === 'pass') {
 				detail = `<span class="history-action">passed</span>`;
 			} else if (h.action === 'swap') {
@@ -2098,6 +2128,7 @@ function renderHistory() {
 		overlay.classList.remove('hidden');
 	}
 	btn.addEventListener('click', open);
+	document.getElementById('recent-moves').addEventListener('click', (e) => { if (!e.target.closest('.word-link')) open(); });
 	if (closeBtn) closeBtn.addEventListener('click', () => overlay.classList.add('hidden'));
 	overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.classList.add('hidden'); });
 })();

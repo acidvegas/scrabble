@@ -1687,6 +1687,22 @@ def leaderboard():
 	})
 
 
+@app.route('/define')
+@rooms_locked
+def define():
+	'''Definition of a word played in this room. Challenge games keep it back until the end, since it tells whether the word is real.'''
+
+	room, game, slot = get_ctx()
+	if game is None:
+		return jsonify({'error': 'invalid_room'}), 404
+	if game.get('challenge_mode') and not game['game_over']:
+		return jsonify({'error': 'Definitions are hidden until the game ends'}), 403
+	word = (request.args.get('word') or '').upper()
+	if not any(word in h['words'] for h in game.get('history') or []):
+		return jsonify({'error': 'That word was not played here'}), 404
+	return jsonify({'word': word, 'entry': fetch_definition(word)})
+
+
 @app.route('/online')
 def online():
 	with SUBSCRIBERS_LOCK:
