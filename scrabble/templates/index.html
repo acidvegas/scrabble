@@ -103,15 +103,17 @@
 			<div class="landing-head">
 				<h2>Scrabble</h2>
 				<div id="auth-status" class="auth-status">
-					<span id="auth-status-text">Playing as guest</span>
 					<button class="auth-link" id="btn-show-auth">Sign in</button>
 					<button class="auth-link hidden" id="btn-show-profile">My stats</button>
-					<a class="auth-link hidden" id="link-account-settings" target="_blank" rel="noopener">Account settings</a>
+					<a class="auth-link hidden" id="link-account-settings" target="_blank" rel="noopener">Account</a>
 					<button class="auth-link hidden" id="btn-logout">Log out</button>
 					<button class="auth-link" id="btn-show-settings">Settings</button>
 				</div>
 			</div>
-			<input type="text" id="landing-name-input" aria-label="Your name" maxlength="9" autocomplete="off" spellcheck="false" placeholder="PLAYER">
+			<div class="landing-name">
+				<span id="landing-avatar"></span>
+				<input type="text" id="landing-name-input" aria-label="Your name" maxlength="9" autocomplete="off" spellcheck="false" placeholder="PLAYER">
+			</div>
 			<div class="landing-actions">
 				<div id="landing-error" class="join-error"></div>
 				<button class="btn btn-ready" id="btn-create-room">Create Room</button>

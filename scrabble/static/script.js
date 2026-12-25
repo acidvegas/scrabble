@@ -2351,15 +2351,15 @@ function clearAuth() {
 }
 
 function refreshAuthStatus() {
-	const txt = document.getElementById('auth-status-text');
+	const avatar = document.getElementById('landing-avatar');
 	const showAuth = document.getElementById('btn-show-auth');
 	const showProf = document.getElementById('btn-show-profile');
 	const logoutBtn = document.getElementById('btn-logout');
 	const accountLink = document.getElementById('link-account-settings');
 	const nameInput = document.getElementById('landing-name-input');
-	if (!txt) return;
+	if (!avatar) return;
 	if (state.authUsername) {
-		txt.innerHTML = `Signed in as ${avatarHtml(state.authUserId)}${escapeHtml(state.authUsername)}`;
+		avatar.innerHTML = avatarHtml(state.authUserId);
 		showAuth.classList.add('hidden');
 		showProf.classList.remove('hidden');
 		logoutBtn.classList.remove('hidden');
@@ -2380,7 +2380,7 @@ function refreshAuthStatus() {
 		}
 		state.playerName = guest;
 		localStorage.setItem('scrabble_player_name', guest);
-		txt.textContent = `Playing as ${guest}`;
+		avatar.textContent = '';
 		showAuth.classList.remove('hidden');
 		showProf.classList.add('hidden');
 		logoutBtn.classList.add('hidden');

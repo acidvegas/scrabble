@@ -1281,8 +1281,9 @@ body.is-spectator.challenge-mode #btn-menu-challenge { display: none !important;
 	max-height: calc(100dvh - 16px);
 }
 .landing-box h2 { margin-bottom: 0; }
-.landing-head .auth-status { margin-top: 6px; }
-.landing-head .auth-status { margin-bottom: 0; }
+.landing-head .auth-status { margin: 6px 0 0; flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
+.landing-name { position: relative; }
+.landing-name .avatar { position: absolute; left: 8px; top: 50%; width: 28px; height: 28px; margin: 0; transform: translateY(-50%); }
 .landing-box #landing-name-input { margin-top: 0; padding: 7px 14px; }
 
 .mode-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
@@ -1893,4 +1894,7 @@ html.colorblind .score-bubble.bubble-invalid::before { content: '✗ '; }
 	.landing-actions #btn-create-room,
 	.landing-actions #btn-show-join { grid-column: span 3; }
 	.landing-actions .btn { grid-column: span 2; }
+}
+@media (max-width: 359px) {
+	.landing-head .auth-link { padding: 3px 5px; }
 }
