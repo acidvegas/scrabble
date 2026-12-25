@@ -2255,10 +2255,7 @@ async function refreshOnlineCount() {
 		const r = await fetch('/online');
 		const d = await r.json();
 		const p = d.players || 0;
-		const rooms = d.rooms || 0;
-		el.textContent = p === 0
-			? 'No one online right now'
-			: `${p} player${p === 1 ? '' : 's'} online in ${rooms} game${rooms === 1 ? '' : 's'}`;
+		el.textContent = p === 0 ? '' : `${p} player${p === 1 ? '' : 's'} online`;
 	} catch (e) {}
 }
 

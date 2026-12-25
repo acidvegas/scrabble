@@ -1479,6 +1479,7 @@ html.party-mode {
 	color: #8a8aa8;
 	letter-spacing: 0.5px;
 }
+.landing-online:empty { display: none; }
 
 .full-room-popup {
 	margin-top: 12px;
