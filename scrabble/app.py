@@ -20,7 +20,7 @@ import progress
 import solo
 from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username, name_taken
 from boards import BOARD_SIZE, CLASSIC_BOARDS
-from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, TURN_COUNTS, TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, record_held_play, record_history, set_last_action, start_clock, touch_room, unseen_counts, highest_active_other
+from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, TURN_COUNTS, TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, unseen_has_moves, record_held_play, record_history, set_last_action, start_clock, touch_room, unseen_counts, highest_active_other
 from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, delete_user, get_hint_tokens, hash_token, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
 from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
 
@@ -798,10 +798,13 @@ def state():
 	no_moves = False
 	if (not is_spectator) and (not game['game_over']) and slot == game['current'] and not game['first_move']:
 		no_moves = not player_has_moves(game, slot)
-		if no_moves and len(game['bag']) < 7: # with 7 or more tiles in the bag, players can still swap
+		if no_moves:
 			max_players_local = game.get('max_players', 2)
-			others_stuck = all(not player_has_moves(game, i) for i in range(max_players_local) if i != slot)
-			if others_stuck:
+			if len(game['bag']) < 7:
+				stuck = all(not player_has_moves(game, i) for i in range(max_players_local) if i != slot)
+			else: # players can still swap, so it's only over if no tile left could help
+				stuck = not unseen_has_moves(game)
+			if stuck:
 				for i in range(max_players_local if not game.get('solo') else 0):
 					game['scores'][i] -= rack_value(game['racks'][i])
 				finalize_game(room, 'no_moves')

@@ -111,7 +111,7 @@ class TestApp(unittest.TestCase):
 			moves = move_gen.generate_moves(*args)
 			self.assertLess(time.monotonic() - start, 0.5)
 			self.assertTrue(moves)
-			self.assertTrue(move_gen.has_any_move(*args))
+			self.assertTrue(move_gen.tiles_can_play(g['board'], list('__ESRAT'), g['bonus_board'], words.WORD_TRIE, words.DICTIONARY))
 
 
 	def test_spectator_chat_and_pending_caps(self):
@@ -214,6 +214,34 @@ class TestApp(unittest.TestCase):
 				self.assertFalse(room['game']['game_over'], (n, i))
 				self.assertEqual(self.call('/pass', seats[i % n])[1], 200)
 			self.assertEqual(room['game']['final_summary']['reason'], 'passes')
+
+
+	def test_dead_board_ends_with_tiles_in_bag(self):
+		'''With enough tiles in the bag to swap, the game ends only when none of the tiles left could make a play.'''
+
+		for bag, over in ((list('QQQQQQQQQQ'), True), (list('QQQQQQQQQS'), False)):
+			room, a, _b = self.pair()
+			g = room['game']
+			for i, letter in enumerate('CAT'):
+				g['board'][7][7 + i] = letter
+			g.update({'first_move': False, 'current': 0, 'bag': bag, 'racks': [list('QQQQQQQ'), list('QQQQQQQ')]})
+			s = self.state(a)
+			self.assertEqual(s['game_over'], over, bag)
+			if over:
+				self.assertEqual(s['final_summary']['reason'], 'no_moves')
+
+
+	def test_finds_plays_before_an_anchor(self):
+		'''A play that puts several tiles before the first one touching a word still counts as a move.'''
+
+		board = [[''] * 15 for _ in range(15)]
+		board[7][7], board[8][6] = 'A', 'E'
+		bonus = [['XX'] * 15 for _ in range(15)]
+		for c in range(4, 8):
+			bonus[7][c] = ''
+		self.assertFalse(move_gen.tiles_can_play(board, list('IXU'), bonus, words.WORD_TRIE, words.DICTIONARY))
+		board[8][6] = ''
+		self.assertTrue(move_gen.tiles_can_play(board, list('IXUI'), bonus, words.WORD_TRIE, words.DICTIONARY))
 
 
 	def test_swaps_end_after_three_rounds(self):

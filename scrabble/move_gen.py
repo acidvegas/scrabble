@@ -487,9 +487,58 @@ def generate_moves(board, rack, bonus_board, blanks_board, trie, dictionary_set,
 	return list(results)
 
 
-def has_any_move(board, rack, bonus_board, blanks_board, trie, dictionary_set, first_move=False):
-	return len(generate_moves(board, rack, bonus_board, blanks_board, trie, dictionary_set,
-							  first_move=first_move, only_check_exists=True)) > 0
+def tiles_can_play(board, tiles, bonus_board, trie, dictionary_set, first_move=False):
+	"""True if some rack of up to 7 of these tiles has a legal play.
+
+	Walks the trie once per starting cell and skips starts that can't reach an anchor, because
+	generate_moves takes minutes with a full bag and misses some plays.
+	"""
+	size = len(board)
+	left = {letter: tiles.count(letter) for letter in set(tiles)}
+	anchors = set(_find_anchors(board, bonus_board, first_move))
+	for horizontal in (True, False):
+		dr, dc = (0, 1) if horizontal else (1, 0)
+		cross = _compute_cross_checks(board, dictionary_set, horizontal)
+		allowed = {cell: letters if left.get('_') else letters & left.keys() for cell, (letters, _score) in cross.items() if bonus_board[cell[0]][cell[1]] != 'XX'}
+
+		def walk(r, c, node, placed, anchored):
+			on_board = r < size and c < size
+			if on_board and board[r][c]:
+				child = node.children.get(board[r][c])
+				return child is not None and walk(r + dr, c + dc, child, placed, anchored)
+			if anchored and node.is_word:
+				return True
+			if not on_board or placed == 7:
+				return False
+			for letter in allowed.get((r, c), ()):
+				child = node.children.get(letter)
+				if child is None:
+					continue
+				tile = letter if left.get(letter) else '_'
+				if not left.get(tile):
+					continue
+				left[tile] -= 1
+				found = walk(r + dr, c + dc, child, placed + 1, anchored or (r, c) in anchors)
+				left[tile] += 1
+				if found:
+					return True
+			return False
+
+		starts = []
+		for r in range(size):
+			for c in range(size):
+				if r - dr >= 0 and c - dc >= 0 and board[r - dr][c - dc]:
+					continue
+				rr, cc, gap = r, c, 0
+				while rr < size and cc < size and gap < 7 and (board[rr][cc] or allowed.get((rr, cc))):
+					if (rr, cc) in anchors:
+						starts.append((gap, r, c))
+						break
+					gap += not board[rr][cc]
+					rr, cc = rr + dr, cc + dc
+		if any(walk(r, c, trie, 0, False) for _gap, r, c in sorted(starts)):
+			return True
+	return False
 
 
 def pick_stacker_move(moves):

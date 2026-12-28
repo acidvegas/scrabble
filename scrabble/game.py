@@ -377,13 +377,19 @@ def player_has_moves(game, slot):
 	rack = game['racks'][slot]
 	if not rack:
 		return False
-	return position_has_moves(tuple(map(tuple, game['board'])), tuple(rack), tuple(map(tuple, game['bonus_board'])), tuple(map(tuple, game['blanks'])), game['first_move'])
+	return tiles_have_moves(tuple(map(tuple, game['board'])), tuple(sorted(rack)), tuple(map(tuple, game['bonus_board'])), game['first_move'])
+
+
+def unseen_has_moves(game):
+	"""True if any tiles from the bag and racks could make a play. Sorted, so swaps don't repeat the search."""
+	tiles = sorted(game['bag'] + [letter for rack in game['racks'] for letter in rack])
+	return tiles_have_moves(tuple(map(tuple, game['board'])), tuple(tiles), tuple(map(tuple, game['bonus_board'])), game['first_move'])
 
 
 @functools.lru_cache(maxsize=512)
-def position_has_moves(board, rack, bonus_board, blanks, first_move):
+def tiles_have_moves(board, tiles, bonus_board, first_move):
 	"""The search behind player_has_moves, remembered because every /state on a player's turn asks about the same position."""
-	return move_gen.has_any_move([list(row) for row in board], rack, bonus_board, blanks, WORD_TRIE, DICTIONARY, first_move=first_move)
+	return move_gen.tiles_can_play(board, tiles, bonus_board, WORD_TRIE, DICTIONARY, first_move=first_move)
 
 
 def rack_value(rack):
