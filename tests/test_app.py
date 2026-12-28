@@ -216,6 +216,40 @@ class TestApp(unittest.TestCase):
 			self.assertEqual(room['game']['final_summary']['reason'], 'passes')
 
 
+	def test_swaps_end_after_three_rounds(self):
+		'''Swapping can't keep a game going forever: it ends after three turns each without a word, and a word starts the count over.'''
+
+		room, *seats = self.pair()
+		def turn(i: int):
+			g = room['game']
+			self.assertFalse(g['game_over'], i)
+			path, body = ('/swap', {'tiles': g['racks'][1][:1]}) if i % 2 else ('/pass', {})
+			self.assertEqual(self.call(path, {**seats[i % 2], **body})[1], 200)
+		for i in range(4):
+			turn(i)
+		room['game']['racks'][0] = list('CATSEEE')
+		game.apply_play(room, 0, [{'row': 7, 'col': 7 + i, 'letter': letter, 'blank': False} for i, letter in enumerate('CAT')])
+		for i in range(1, 7):
+			turn(i)
+		self.assertEqual(room['game']['final_summary']['reason'], 'passes')
+
+
+	def test_computer_swaps_end_the_game(self):
+		'''A player who passes against a computer that keeps swapping still reaches the end of the game.'''
+
+		a, _ = self.call('/create_room', {'name': 'X', 'vs_computer': True})
+		room = server.rooms[a['room_id']]
+		seat = {'room_id': a['room_id'], 'player_token': a['player_token']}
+		with unittest.mock.patch.object(game.move_gen, 'generate_moves', return_value=[]):
+			for i in range(3):
+				self.assertFalse(room['game']['game_over'], i)
+				room['game']['current'] = 0
+				self.assertEqual(self.call('/pass', seat)[1], 200)
+				game.ai_take_turn(room)
+		self.assertEqual([h['action'] for h in room['game']['history']], ['pass', 'swap'] * 3)
+		self.assertEqual(room['game']['final_summary']['reason'], 'passes')
+
+
 	def test_spectator_counts_hide_racks(self):
 		'''A spectator's unseen letters cover the bag and every rack, so they can't be compared with a player's to find the opponent's rack.'''
 

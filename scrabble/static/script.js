@@ -3178,7 +3178,7 @@ function showEndGame() {
 	let winnerLine = '';
 	const winners = f.winners || [f.winner]; // games that ended before teams existed have no list
 	if (f.winner === null) {
-		title = f.reason === 'passes' ? 'Game ended — everyone passed' : 'Draw';
+		title = f.reason === 'passes' ? 'Game ended — no words played' : 'Draw';
 		winnerLine = `<div class="endgame-winner">It's a draw</div>`;
 	} else {
 		const winName = f.teams ? teamName(f.names, f.winner % 2) : f.names[f.winner] || `P${f.winner + 1}`;
@@ -3202,7 +3202,7 @@ function showEndGame() {
 	const reasonMap = {
 		daily: 'Puzzle played',
 		tiles_out: 'Tiles exhausted',
-		passes: state.solo ? 'Passed twice in a row' : 'Everyone passed twice in a row',
+		passes: state.solo ? 'Passed twice in a row' : 'Too many turns in a row without a word',
 		no_moves: state.solo ? 'No words left to make' : 'Nobody can make a word',
 		timeout: '24h inactivity',
 		inactive: '3 missed turns in a row',

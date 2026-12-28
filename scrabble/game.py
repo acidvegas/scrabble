@@ -413,6 +413,7 @@ def record_held_play(game):
 def set_last_action(game, slot, action):
 	"""Record a turn that placed no tiles (pass, swap, timeout)."""
 	record_held_play(game)
+	game['scoreless_turns'] = game.get('scoreless_turns', 0) + 1 # rooms saved before this counter existed don't have it
 	game['last_words'] = []
 	game['last_score'] = 0
 	game['last_player'] = slot
@@ -500,6 +501,7 @@ def apply_play(room, slot, placements):
 	if any(w.upper() == 'PARTY' for w in word_list):
 		game['party_played_at'] = int(time.time())
 	game['consecutive_passes'] = 0
+	game['scoreless_turns'] = 0
 	game['last_words'] = word_list
 	game['last_score'] = score
 	game['last_player'] = slot
@@ -533,6 +535,7 @@ def apply_play(room, slot, placements):
 def end_turn(room, slot):
 	"""Finish the game if it's over, otherwise pass the turn on."""
 	game = room['game']
+	playing = game.get('max_players', 2) - len(game.get('forfeited_slots', []) or [])
 	if game.get('solo') == 'daily':
 		finalize_game(room, 'daily')
 	elif not game['racks'][slot] and not game['bag']:
@@ -542,7 +545,9 @@ def end_turn(room, slot):
 				game['scores'][i] -= penalty
 				game['scores'][slot] += penalty
 		finalize_game(room, 'tiles_out')
-	elif game['consecutive_passes'] >= 2 * (game.get('max_players', 2) - len(game.get('forfeited_slots', []) or [])): # everyone still playing passed twice in a row
+	elif game['consecutive_passes'] >= 2 * playing: # everyone still playing passed twice in a row
+		finalize_game(room, 'passes')
+	elif not game.get('solo') and game.get('scoreless_turns', 0) >= 3 * playing: # swaps reset consecutive_passes, so without this a game nobody can play in never ends
 		finalize_game(room, 'passes')
 	else:
 		advance_turn(game)
