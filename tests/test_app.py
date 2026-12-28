@@ -242,6 +242,11 @@ class TestApp(unittest.TestCase):
 		self.assertFalse(move_gen.tiles_can_play(board, list('IXU'), bonus, words.WORD_TRIE, words.DICTIONARY))
 		board[8][6] = ''
 		self.assertTrue(move_gen.tiles_can_play(board, list('IXUI'), bonus, words.WORD_TRIE, words.DICTIONARY))
+		blanks = [[False] * 15 for _ in range(15)]
+		for rack, blank in (('IXUI', None), ('_XUI', 0), ('I_UI', 1)):
+			moves = move_gen.generate_moves(board, list(rack), bonus, blanks, words.WORD_TRIE, words.DICTIONARY)
+			placed = [{'row': 7, 'col': 4 + i, 'letter': letter, 'blank': i == blank} for i, letter in enumerate('IXI')]
+			self.assertIn(placed, [m['placements'] for m in moves], rack)
 
 
 	def test_swaps_end_after_three_rounds(self):

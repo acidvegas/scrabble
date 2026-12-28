@@ -137,13 +137,13 @@ def _find_anchors(board, bonus_board, first_move):
 	return anchors
 
 
-def _max_left_empty(board, anchor_r, anchor_c, horizontal, anchors_set):
-	"""How far left/up we can extend from the anchor without hitting another anchor or tile."""
+def _max_left_empty(board, bonus_board, anchor_r, anchor_c, horizontal, anchors_set):
+	"""How far left/up we can extend from the anchor without hitting another anchor, tile or dead cell."""
 	dr, dc = (0, -1) if horizontal else (-1, 0)
 	count = 0
 	size = len(board)
 	r, c = anchor_r + dr, anchor_c + dc
-	while 0 <= r < size and 0 <= c < size and not board[r][c] and (r, c) not in anchors_set:
+	while 0 <= r < size and 0 <= c < size and not board[r][c] and bonus_board[r][c] != 'XX' and (r, c) not in anchors_set:
 		count += 1
 		r += dr
 		c += dc
@@ -304,65 +304,38 @@ def _gen_for_direction(board, rack, bonus_board, blanks_board, trie, dictionary_
 						  board, bonus_board, blanks_board, trie, dictionary_set,
 						  horizontal, cross, results, only_check_exists, step_dr, step_dc)
 		else:
-			max_left = _max_left_empty(board, anchor_r, anchor_c, horizontal, anchors_set)
-			_left_part(anchor_r, anchor_c, anchor_r, anchor_c, trie, rack, [],
+			max_left = _max_left_empty(board, bonus_board, anchor_r, anchor_c, horizontal, anchors_set)
+			_left_part(anchor_r, anchor_c, trie, rack, [],
 					   max_left, board, bonus_board, blanks_board, trie, dictionary_set,
-					   horizontal, cross, results, only_check_exists,
-					   step_dr, step_dc, back_dr, back_dc)
+					   horizontal, cross, results, only_check_exists, step_dr, step_dc)
 
 
-def _left_part(start_r, start_c, anchor_r, anchor_c, node, rack, placements, limit,
+def _left_part(anchor_r, anchor_c, node, rack, prefix, limit,
 			   board, bonus_board, blanks_board, trie, dictionary_set,
-			   horizontal, cross, results, only_check_exists,
-			   step_dr, step_dc, back_dr, back_dc):
+			   horizontal, cross, results, only_check_exists, step_dr, step_dc):
+	"""Try every start of a word that ends right before the anchor. prefix is its (letter, blank) pairs in reading order.
+
+	The cells it covers touch no tiles, so they need no cross-checks.
+	"""
 	if only_check_exists and results:
 		return
 	if time.monotonic() > results.deadline:
 		raise _OutOfTime
+	size = len(prefix)
+	placements = [(anchor_r - step_dr * (size - i), anchor_c - step_dc * (size - i), letter, blank) for i, (letter, blank) in enumerate(prefix)]
 	_extend_right(anchor_r, anchor_c, anchor_r, anchor_c, node, rack, placements,
 				  board, bonus_board, blanks_board, trie, dictionary_set,
 				  horizontal, cross, results, only_check_exists, step_dr, step_dc)
 	if limit == 0:
 		return
-	if only_check_exists and results:
-		return
-	# Place a letter from the rack to the left of start
-	new_r, new_c = start_r + back_dr, start_c + back_dc
-	if not (0 <= new_r < len(board) and 0 <= new_c < len(board)):
-		return
-	if board[new_r][new_c]:
-		return
-	if bonus_board[new_r][new_c] == 'XX':
-		return
-	cross_allowed, _cs = cross.get((new_r, new_c), (set(ALPHA), 0))
-	seen = set()
-	for idx, tile in enumerate(rack):
-		if tile in seen:
-			continue
-		seen.add(tile)
-		if tile == '_':
-			for letter in node.children:
-				if letter not in cross_allowed:
-					continue
-				new_rack = rack[:idx] + rack[idx + 1:]
-				new_placements = [(new_r, new_c, letter, True)] + placements
-				_left_part(new_r, new_c, anchor_r, anchor_c, node.children[letter],
-						   new_rack, new_placements, limit - 1,
+	for tile in dict.fromkeys(rack):
+		new_rack = rack[:]
+		new_rack.remove(tile)
+		for letter in node.children if tile == '_' else (tile,):
+			if letter in node.children:
+				_left_part(anchor_r, anchor_c, node.children[letter], new_rack, prefix + [(letter, tile == '_')], limit - 1,
 						   board, bonus_board, blanks_board, trie, dictionary_set,
-						   horizontal, cross, results, only_check_exists,
-						   step_dr, step_dc, back_dr, back_dc)
-		else:
-			if tile not in node.children:
-				continue
-			if tile not in cross_allowed:
-				continue
-			new_rack = rack[:idx] + rack[idx + 1:]
-			new_placements = [(new_r, new_c, tile, False)] + placements
-			_left_part(new_r, new_c, anchor_r, anchor_c, node.children[tile],
-					   new_rack, new_placements, limit - 1,
-					   board, bonus_board, blanks_board, trie, dictionary_set,
-					   horizontal, cross, results, only_check_exists,
-					   step_dr, step_dc, back_dr, back_dc)
+						   horizontal, cross, results, only_check_exists, step_dr, step_dc)
 
 
 def _extend_right(anchor_r, anchor_c, cur_r, cur_c, node, rack, placements,
