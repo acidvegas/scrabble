@@ -21,8 +21,9 @@ docker run -d \
 	--restart unless-stopped \
 	--cap-drop ALL \
 	--security-opt no-new-privileges \
-	--memory 768m \
-	--cpus 1 \
+	--memory 1536m \
+	--cpus 3 \
+	--ulimit nofile=8192 \
 	--pids-limit 128 \
 	--read-only \
 	--tmpfs /tmp \

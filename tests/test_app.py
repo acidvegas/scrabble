@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import sys
 import tempfile
@@ -24,9 +25,12 @@ import boards
 import game
 import move_gen
 import progress
+import search
 import solo
 import storage
 import words
+
+TRIE = move_gen.build_trie(words.DICTIONARY)
 
 
 def tearDownModule():
@@ -41,6 +45,14 @@ def wait_called(fn: mock.Mock, timeout: float = 5):
 
 	end = time.time() + timeout
 	while not fn.called and time.time() < end:
+		time.sleep(0.02)
+
+
+def wait_until(done, timeout: float = 20):
+	'''Wait for something a background thread does.'''
+
+	end = time.time() + timeout
+	while not done() and time.time() < end:
 		time.sleep(0.02)
 
 
@@ -105,13 +117,13 @@ class TestApp(unittest.TestCase):
 		g    = room['game']
 		for i, ch in enumerate('RETAINS'):
 			g['board'][7][4 + i] = ch
-		args = (g['board'], list('__ESRAT'), g['bonus_board'], g['blanks'], words.WORD_TRIE, words.DICTIONARY)
+		args = (g['board'], list('__ESRAT'), g['bonus_board'], g['blanks'], TRIE, words.DICTIONARY)
 		with mock.patch.object(move_gen, 'SEARCH_SECONDS', 0.2):
 			start = time.monotonic()
 			moves = move_gen.generate_moves(*args)
 			self.assertLess(time.monotonic() - start, 0.5)
 			self.assertTrue(moves)
-			self.assertTrue(move_gen.tiles_can_play(g['board'], list('__ESRAT'), g['bonus_board'], words.WORD_TRIE, words.DICTIONARY))
+			self.assertTrue(move_gen.tiles_can_play(g['board'], list('__ESRAT'), g['bonus_board'], TRIE, words.DICTIONARY))
 
 
 	def test_spectator_chat_and_pending_caps(self):
@@ -239,12 +251,12 @@ class TestApp(unittest.TestCase):
 		bonus = [['XX'] * 15 for _ in range(15)]
 		for c in range(4, 8):
 			bonus[7][c] = ''
-		self.assertFalse(move_gen.tiles_can_play(board, list('IXU'), bonus, words.WORD_TRIE, words.DICTIONARY))
+		self.assertFalse(move_gen.tiles_can_play(board, list('IXU'), bonus, TRIE, words.DICTIONARY))
 		board[8][6] = ''
-		self.assertTrue(move_gen.tiles_can_play(board, list('IXUI'), bonus, words.WORD_TRIE, words.DICTIONARY))
+		self.assertTrue(move_gen.tiles_can_play(board, list('IXUI'), bonus, TRIE, words.DICTIONARY))
 		blanks = [[False] * 15 for _ in range(15)]
 		for rack, blank in (('IXUI', None), ('_XUI', 0), ('I_UI', 1)):
-			moves = move_gen.generate_moves(board, list(rack), bonus, blanks, words.WORD_TRIE, words.DICTIONARY)
+			moves = move_gen.generate_moves(board, list(rack), bonus, blanks, TRIE, words.DICTIONARY)
 			placed = [{'row': 7, 'col': 4 + i, 'letter': letter, 'blank': i == blank} for i, letter in enumerate('IXI')]
 			self.assertIn(placed, [m['placements'] for m in moves], rack)
 
@@ -273,12 +285,10 @@ class TestApp(unittest.TestCase):
 		a, _ = self.call('/create_room', {'name': 'X', 'vs_computer': True})
 		room = server.rooms[a['room_id']]
 		seat = {'room_id': a['room_id'], 'player_token': a['player_token']}
-		with unittest.mock.patch.object(game.move_gen, 'generate_moves', return_value=[]):
-			for i in range(3):
-				self.assertFalse(room['game']['game_over'], i)
-				room['game']['current'] = 0
-				self.assertEqual(self.call('/pass', seat)[1], 200)
-				game.ai_take_turn(room)
+		for i in range(3):
+			self.assertFalse(room['game']['game_over'], i)
+			self.assertEqual(self.call('/pass', seat)[1], 200)
+			game.ai_take_turn(room, None)
 		self.assertEqual([h['action'] for h in room['game']['history']], ['pass', 'swap'] * 3)
 		self.assertEqual(room['game']['final_summary']['reason'], 'passes')
 
@@ -653,7 +663,212 @@ class TestApp(unittest.TestCase):
 		self.assertEqual(game['current'], 1)
 		game['ai_play_after'] = 0
 		server.run_timers()
+		wait_until(lambda: game['current'] == 0)
 		self.assertEqual(game['current'], 0)
+
+
+	def computer_room(self) -> tuple:
+		'''A computer game where it is the computer's turn and its think delay is over. Returns (room, seat).'''
+
+		seat, _ = self.call('/create_room', {'name': 'X', 'vs_computer': True})
+		room    = server.rooms[seat['room_id']]
+		self.call('/pass', seat)
+		room['game']['ai_play_after'] = 0
+		return room, {'room_id': seat['room_id'], 'player_token': seat['player_token']}
+
+
+	def test_games_do_not_wait_for_each_other(self):
+		'''A game that is busy holds up its own requests, never those of other games or the timers.'''
+
+		_room, a, _b = self.pair()
+		busy, _ = self.call('/create_room', {'name': 'Z'})
+		held, release = threading.Event(), threading.Event()
+		def hold():
+			with server.rooms[busy['room_id']].lock:
+				held.set()
+				release.wait(20)
+		late = []
+		threads = [threading.Thread(target=hold), threading.Thread(target=lambda: late.append(server.app.test_client().post('/chat', json={**busy, 'text': 'hi'}).status_code))]
+		threads[0].start()
+		held.wait()
+		threads[1].start()
+		start = time.monotonic()
+		self.assertEqual(self.call('/pass', a)[1], 200)
+		self.assertEqual(self.call('/chat', {**a, 'text': 'hi'})[1], 200)
+		self.state(a)
+		self.assertEqual(self.call('/create_room', {'name': 'W'})[1], 200)
+		server.run_timers()
+		self.assertLess(time.monotonic() - start, 5)
+		self.assertEqual(late, [])
+		release.set()
+		for t in threads:
+			t.join()
+		self.assertEqual(late, [200])
+
+
+	def test_slow_computer_holds_nobody_up(self):
+		'''While the computer thinks, its own game and others can be used, and only one search runs for its turn.'''
+
+		other, _ = self.call('/create_room', {'name': 'Z', 'vs_computer': True})
+		thinking, release = threading.Event(), threading.Event()
+		def slow(*_args):
+			thinking.set()
+			release.wait(20)
+			return None
+		with mock.patch.object(search, 'pick', side_effect=slow) as pick:
+			room, seat = self.computer_room()
+			server.run_timers()
+			self.assertTrue(thinking.wait(5))
+			server.run_timers()
+			self.assertEqual(self.call('/chat', {**seat, 'text': 'hi'})[1], 200)
+			view = self.state(seat)
+			self.assertEqual((view['current'], view['ai_thinking']), (1, True))
+			self.assertEqual(pick.call_count, 1)
+			self.assertEqual(self.call('/pass', other)[1], 200)
+			release.set()
+			wait_until(lambda: room['game']['current'] == 0)
+		self.assertEqual(room['game']['history'][-1]['action'], 'swap')
+		self.assertFalse(self.state(seat)['ai_thinking'])
+
+
+	def test_late_computer_play_is_dropped(self):
+		'''A play found for a game that has ended, restarted or closed since is thrown away.'''
+
+		def restart(room, seat):
+			game.finalize_game(room, 'passes')
+			self.assertEqual(self.call('/rematch', seat)[1], 200)
+			room['game']['current'] = 1 # the computer's turn again, but in another game
+			room['game']['ai_play_after'] = time.time() + 60
+		for change in (restart, lambda _room, seat: self.call('/forfeit', seat), lambda _room, seat: server.rooms.pop(seat['room_id'])):
+			thinking, release = threading.Event(), threading.Event()
+			def slow(*_args):
+				thinking.set()
+				release.wait(20)
+				return None
+			with mock.patch.object(search, 'pick', side_effect=slow): # before the room exists, or the server's own timer could start a real search
+				room, seat = self.computer_room()
+				server.run_timers()
+				self.assertTrue(thinking.wait(5))
+				change(room, seat)
+				before = json.dumps(room['game'])
+				release.set()
+				wait_until(lambda: not room.thinking)
+				with room.lock:
+					self.assertEqual(json.dumps(room['game']), before)
+
+
+	def test_computer_search_failure_is_retried(self):
+		'''A failed search leaves the computer's turn open and the timers try it again.'''
+
+		with mock.patch.object(search, 'pick', side_effect=search.SearchFailed('no')):
+			room, _seat = self.computer_room()
+			server.run_timers()
+			wait_until(lambda: room['game']['ai_play_after'])
+		self.assertEqual(room['game']['current'], 1)
+		self.assertGreater(room['game']['ai_play_after'], time.time())
+		room['game']['ai_play_after'] = 0
+		server.run_timers()
+		wait_until(lambda: room['game']['current'] == 0)
+		self.assertEqual(room['game']['current'], 0)
+
+
+	def test_search_processes(self):
+		'''They see no environment, are replaced when they die or get stuck.'''
+
+		workers = [search.IDLE.get(timeout=20) for _ in range(search.WORKERS)]
+		for w in workers:
+			self.addCleanup(search.IDLE.put, w)
+		self.assertTrue(search.IDLE.empty())
+		fresh    = game.new_game()
+		position = game.position_of(fresh, 'CATSERO')
+		job      = {'op': 'pick', 'position': position, 'blanks': fresh['blanks'], 'difficulty': 100, 'style': 'score'}
+		worker   = workers[0]
+		best     = worker.ask(job)
+		self.assertEqual(best['score'], max(m['score'] for m in move_gen.generate_moves(fresh['board'], list('CATSERO'), fresh['bonus_board'], fresh['blanks'], TRIE, words.DICTIONARY, first_move=True)))
+		with open(f'/proc/{worker.proc.pid}/environ') as f:
+			self.assertNotIn('SCRABBLE', f.read())
+		old = worker.proc.pid
+		worker.proc.kill()
+		worker.proc.wait()
+		self.assertEqual(worker.ask(job)['score'], best['score'])
+		self.assertNotEqual(worker.proc.pid, old)
+		ours, theirs = socket.socketpair()
+		theirs.setblocking(False) # how gevent leaves it in production
+		with ours, theirs, mock.patch.object(search.socket, 'socketpair', return_value=(ours, theirs)):
+			spare = search.Worker()
+			self.assertEqual(spare.ask(job)['score'], best['score'])
+			spare.proc.kill()
+			spare.proc.wait()
+		worker.sock.settimeout(0.001)
+		with self.assertRaises(search.SearchFailed):
+			worker.ask({**job, 'position': game.position_of(fresh, '__ESRAT')})
+		self.assertEqual(worker.ask(job)['score'], best['score'])
+
+
+	def test_long_searches_leave_one_process_free(self):
+		'''Full searches take all processes but one, so /state never waits behind them.'''
+
+		for _ in range(search.WORKERS - 1):
+			self.assertTrue(search.LONG.acquire(timeout=20))
+			self.addCleanup(search.LONG.release)
+		self.assertFalse(search.LONG.acquire(blocking=False))
+		self.assertTrue(search.can_play(game.position_of(game.new_game(), 'CATSERO')))
+
+
+	def test_failed_check_never_ends_a_game(self):
+		'''If the check for possible plays fails, /state still answers and the game goes on.'''
+
+		room, a, _b = self.pair()
+		g = room['game']
+		g['board'][7][7:10] = 'CAT'
+		g.update({'first_move': False, 'current': 0, 'bag': [], 'racks': [list('QQ'), list('QQ')]})
+		with mock.patch.object(search, 'run', side_effect=search.SearchFailed('no')):
+			s = self.state(a)
+		self.assertEqual((s['game_over'], s['no_moves']), (False, False))
+		self.assertTrue(self.state(a)['game_over'])
+
+
+	def test_same_check_runs_once(self):
+		'''Requests for a position that is already being checked share the answer.'''
+
+		position = game.position_of(game.new_game(), 'EEEEEEE')
+		search.CHECKS.pop(position, None)
+		def slow(_job):
+			time.sleep(0.3)
+			return False
+		answers = []
+		with mock.patch.object(search, 'run', side_effect=slow) as run:
+			threads = [threading.Thread(target=lambda: answers.append(search.can_play(position))) for _ in range(8)]
+			for t in threads:
+				t.start()
+			for t in threads:
+				t.join()
+		self.assertEqual((answers, run.call_count), ([False] * 8, 1))
+		del search.CHECKS[position]
+
+
+	def test_requests_to_one_game_do_not_interleave(self):
+		'''Many requests at once leave the game with every tile and one turn per accepted pass or swap.'''
+
+		room, a, b = self.pair()
+		tiles   = sorted(room['game']['bag'] + room['game']['racks'][0] + room['game']['racks'][1])
+		done    = []
+		def play(seat, slot):
+			client = server.app.test_client()
+			for _ in range(40):
+				rack = list(room['game']['racks'][slot])
+				done.append(client.post('/swap', json={**seat, 'tiles': rack[:3]}).status_code)
+				room['game']['scoreless_turns'] = 0
+		threads = [threading.Thread(target=play, args=args) for args in ((a, 0), (b, 1), (a, 0), (b, 1))]
+		for t in threads:
+			t.start()
+		for t in threads:
+			t.join()
+		g = room['game']
+		self.assertEqual(sorted(g['bag'] + g['racks'][0] + g['racks'][1]), tiles)
+		self.assertEqual([len(r) for r in g['racks']], [7, 7])
+		self.assertEqual((sum(g['moves']), len(g['history'])), (done.count(200), done.count(200)))
+		self.assertGreater(done.count(200), 1)
 
 
 	def test_static_cache(self):
@@ -793,6 +1008,7 @@ class TestArcade(unittest.TestCase):
 		self.assertEqual(self.call('/pass', {'room_id': a['room_id'], 'player_token': a['player_token']})[1], 200)
 		room['game']['ai_play_after'] = 0
 		server.run_timers()
+		wait_until(lambda: room['game']['current'] == 0)
 		s, _ = self.call(f'/state?room_id={a["room_id"]}', player_token=a["player_token"])
 		self.assertEqual(s['current'], 0)
 		self.call('/forfeit', {'room_id': a['room_id'], 'player_token': a['player_token']})
@@ -1145,6 +1361,42 @@ class TestProgress(unittest.TestCase):
 		self.assertNotIn('played', board)
 		stats = self.client.get('/auth/stats', headers=hdr).get_json()
 		self.assertEqual((stats['games_played'], stats['total_plays']), (0, 0))
+
+
+	def test_hints(self):
+		'''A hint costs a token and shows where the best play goes. The token comes back when there is no play or the search fails.'''
+
+		server.rooms.clear()
+		hdr     = self.signed_up('hinter')
+		seat    = self.client.post('/create_room', json={'name': 'X'}, headers=hdr).get_json()
+		self.client.post('/join_room', json={'room_id': seat['room_id'], 'name': 'Y'})
+		ask     = lambda: self.client.post('/hint', json=seat)
+		g   = server.rooms[seat['room_id']]['game']
+		uid = server.rooms[seat['room_id']]['user_ids'][0]
+		g['racks'][0] = list('CATSERO')
+		def tokens(n: int = None) -> int:
+			with storage.db_connect() as c:
+				if n is not None:
+					c.execute('UPDATE user_stats SET hint_tokens=? WHERE user_id=?', (n, uid))
+			return storage.get_hint_tokens(uid)
+		self.assertEqual(ask().get_json(), {'error': 'No hint tokens available'})
+		tokens(2)
+		reply = ask().get_json()
+		self.assertEqual((reply['tokens_remaining'], tokens(), g['track'][0]['hints']), (1, 1, 1))
+		best = max(move_gen.generate_moves(g['board'], g['racks'][0], g['bonus_board'], g['blanks'], TRIE, words.DICTIONARY, first_move=True), key=lambda m: m['score'])
+		self.assertEqual(len(reply['cells']), len(best['placements']))
+		with mock.patch.object(search, 'pick', side_effect=search.SearchFailed('no')):
+			self.assertEqual(ask().status_code, 503)
+		self.assertEqual((tokens(), g['track'][0]['hints']), (1, 1))
+		g['racks'][0] = list('QQQQQQQ')
+		self.assertTrue(ask().get_json()['refunded'])
+		self.assertEqual((tokens(), g['track'][0]['hints']), (1, 1))
+		g['first_move'] = False
+		g['board'][7][7:10] = 'CAT'
+		self.assertTrue(self.client.get(f'/state?room_id={seat["room_id"]}', headers={'X-Player-Token': seat['player_token']}).get_json()['no_moves'])
+		with mock.patch.object(search, 'pick') as pick:
+			self.assertTrue(ask().get_json()['refunded'])
+			pick.assert_not_called()
 
 
 	def test_score_attack(self):

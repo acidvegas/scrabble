@@ -1,7 +1,6 @@
 # scrabble - Developed by acidvegas in Python (https://github.com/acidvegas)
 # game.py
 
-import functools
 import random
 import time
 
@@ -9,8 +8,8 @@ import move_gen
 import progress
 import solo as solo_modes
 from boards import BOARD_SIZE, TILE_SETS, make_bonus_board
-from storage import record_game_end, record_play_metrics
-from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
+from storage import Room, record_game_end, record_play_metrics
+from words import check_dictionary, fetch_definition
 
 
 SPEED_TURN_SECONDS = 60
@@ -313,7 +312,7 @@ def new_room(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 		transparent_mode = False
 	max_players = 1 if solo else max(MIN_PLAYERS, min(MAX_PLAYERS_CAP, int(max_players or 2)))
 	now = time.time()
-	return {
+	return Room({
 		'game': new_game(mode=mode, speed=speed, max_players=max_players, challenge_mode=challenge_mode, transparent_mode=transparent_mode,
 						 vs_computer=vs_computer, ai_difficulty=ai_difficulty, ai_style=ai_style, solo=solo, size=size, turn_seconds=turn_seconds, max_turns=max_turns, teams=teams),
 		'players': {},
@@ -335,7 +334,7 @@ def new_room(mode='classic', speed=False, max_players=2, challenge_mode=False, t
 		'rematch': [False] * max_players,
 		'created_at': now,
 		'last_activity': now,
-	}
+	})
 
 
 SPECTATOR_SLOT = -1
@@ -371,25 +370,19 @@ def refill_rack(game, player):
 		rack.append(game['bag'].pop())
 
 
-def player_has_moves(game, slot):
-	if game['game_over']:
-		return False
-	rack = game['racks'][slot]
-	if not rack:
-		return False
-	return tiles_have_moves(tuple(map(tuple, game['board'])), tuple(sorted(rack)), tuple(map(tuple, game['bonus_board'])), game['first_move'])
+def position_of(game, tiles):
+	"""What a word search needs to know about a game. Sorted, so swaps don't repeat a search."""
+	return tuple(map(tuple, game['board'])), tuple(sorted(tiles)), tuple(map(tuple, game['bonus_board'])), game['first_move']
 
 
-def unseen_has_moves(game):
-	"""True if any tiles from the bag and racks could make a play. Sorted, so swaps don't repeat the search."""
-	tiles = sorted(game['bag'] + [letter for rack in game['racks'] for letter in rack])
-	return tiles_have_moves(tuple(map(tuple, game['board'])), tuple(tiles), tuple(map(tuple, game['bonus_board'])), game['first_move'])
+def player_has_moves(game, slot, can_play):
+	"""True if a player's rack has a legal play. can_play answers that for a position."""
+	return bool(not game['game_over'] and game['racks'][slot] and can_play(position_of(game, game['racks'][slot])))
 
 
-@functools.lru_cache(maxsize=512)
-def tiles_have_moves(board, tiles, bonus_board, first_move):
-	"""The search behind player_has_moves, remembered because every /state on a player's turn asks about the same position."""
-	return move_gen.tiles_can_play(board, tiles, bonus_board, WORD_TRIE, DICTIONARY, first_move=first_move)
+def unseen_has_moves(game, can_play):
+	"""True if any tiles from the bag and racks could make a play."""
+	return can_play(position_of(game, game['bag'] + [letter for rack in game['racks'] for letter in rack]))
 
 
 def rack_value(rack):
@@ -579,25 +572,9 @@ def _ai_swap_or_pass(room):
 	record_history(room, ai_slot, game['last_action'])
 
 
-def ai_take_turn(room):
-	"""Run the AI's turn. Mutates room state, advances current player."""
-	game = room['game']
-	ai_slot = get_ai_slot(game)
-	if ai_slot is None:
-		return
-	if game['game_over']:
-		return
-	if game['current'] != ai_slot:
-		return
-	rack = game['racks'][ai_slot]
-	moves = move_gen.generate_moves(
-		game['board'], rack, game['bonus_board'], game['blanks'],
-		WORD_TRIE, DICTIONARY, first_move=game['first_move'],
-	)
-	if game.get('ai_style') == 'stacker':
-		chosen = move_gen.pick_stacker_move(moves)
-	else:
-		chosen = move_gen.pick_move_by_difficulty(moves, game.get('ai_difficulty', 50))
+def ai_take_turn(room, chosen):
+	"""Make the AI's play, or swap or pass if there was none to choose."""
+	ai_slot = get_ai_slot(room['game'])
 	if chosen is not None:
 		apply_play(room, ai_slot, chosen['placements'])
 	else:

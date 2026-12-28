@@ -93,7 +93,7 @@ cd scrabble
 gunicorn --worker-class gevent --workers 1 --bind 0.0.0.0:1337 app:app
 ```
 
-Game state lives in memory, so always run a single worker. `python3 app.py` also works for development, using Flask's built-in server.
+Game state lives in memory, so always run a single worker. Word searches *(computer turns, hints and the check for possible plays)* run in 3 processes the app starts itself, so a long search never holds up other players. `python3 app.py` also works for development, using Flask's built-in server.
 
 The server listens on port `1337`. If `scrabble/words/nwl2023.txt` is missing, it is downloaded from the [scrabblewords](https://github.com/scrabblewords/scrabblewords) repository on startup.
 
@@ -117,6 +117,7 @@ Everything the server runs lives in `scrabble/`:
 |---------------|-----------------------------------------------------------------------------|
 | `app.py`      | Flask app, room state, live updates and all routes                          |
 | `game.py`     | Game rules: new games, placement checks, turns, speed timer, computer turns |
+| `search.py`   | Runs word searches in their own processes                                   |
 | `move_gen.py` | Move finder, scoring and word extraction                                    |
 | `boards.py`   | Classic boards, tile sets and the random board generator                    |
 | `progress.py` | XP, levels, tile styles, board themes, titles and badges                    |
@@ -139,7 +140,7 @@ All data is written to the directory in `SCRABBLE_DATA_DIR`. It defaults to `dat
 | `rooms.sqlite` | Active rooms, so games survive a restart              |
 | `backups/`     | Daily copies of both databases, kept for 7 days       |
 
-Rooms with no activity for 24 hours are removed, and finished solo games after an hour. The server holds at most 100 rooms at a time. One IP address can have at most 5 unfinished rooms and 20 open event streams at once.
+Rooms with no activity for 24 hours are removed, and finished solo games after an hour. The server holds at most 1000 rooms at a time. One IP address can have at most 5 unfinished rooms and 20 open event streams at once.
 
 ## acid-arcade-db
 

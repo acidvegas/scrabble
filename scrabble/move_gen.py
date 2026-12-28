@@ -13,16 +13,11 @@ LETTER_VALUES = {
 }
 
 ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-SEARCH_SECONDS = 1.0 # longest a full move search runs (horizontal gets the first half); it keeps the moves found so far
+SEARCH_SECONDS = 30.0 # longest a full move search runs (horizontal gets the first half); it keeps the moves found so far. Two blanks take a few seconds, so only a runaway search gets here
 
 
 class _OutOfTime(Exception):
 	"""Raised inside the search once its time is up."""
-
-
-class _Results(list):
-	"""Moves found so far, and when the search has to stop."""
-	deadline = float('inf')
 
 
 class TrieNode:
@@ -67,10 +62,8 @@ def _compute_cross_checks(board, dictionary_set, horizontal):
 	"""For each empty cell, compute set of letters that form a valid cross-word.
 
 	For horizontal play, cross-words are vertical (and vice versa).
-	Returns dict[(r,c)] -> (allowed_set, cross_score) where cross_score is the
-	sum of letter values of existing tiles in the cross-word at that cell
-	(used for scoring). Cells with no existing tile neighbors in the cross
-	direction map to (full_alphabet, 0).
+	Returns dict[(r,c)] -> allowed_set. Cells with no existing tile neighbors in
+	the cross direction allow the full alphabet.
 	"""
 	cross = {}
 	size = len(board)
@@ -88,16 +81,15 @@ def _compute_cross_checks(board, dictionary_set, horizontal):
 			top.reverse()
 			bottom = _read_existing_word(board, r + other_dr, c + other_dc, other_dr, other_dc)
 			if not top and not bottom:
-				cross[(r, c)] = (set(ALPHA), 0)
+				cross[(r, c)] = set(ALPHA)
 				continue
-			existing_score = sum(LETTER_VALUES.get(ch, 0) for ch in top) + sum(LETTER_VALUES.get(ch, 0) for ch in bottom)
 			allowed = set()
 			top_s = ''.join(top)
 			bottom_s = ''.join(bottom)
 			for ch in ALPHA:
 				if (top_s + ch + bottom_s) in dictionary_set:
 					allowed.add(ch)
-			cross[(r, c)] = (allowed, existing_score)
+			cross[(r, c)] = allowed
 	return cross
 
 
@@ -135,19 +127,6 @@ def _find_anchors(board, bonus_board, first_move):
 		if sc not in seen:
 			anchors.append(sc)
 	return anchors
-
-
-def _max_left_empty(board, bonus_board, anchor_r, anchor_c, horizontal, anchors_set):
-	"""How far left/up we can extend from the anchor without hitting another anchor, tile or dead cell."""
-	dr, dc = (0, -1) if horizontal else (-1, 0)
-	count = 0
-	size = len(board)
-	r, c = anchor_r + dr, anchor_c + dc
-	while 0 <= r < size and 0 <= c < size and not board[r][c] and bonus_board[r][c] != 'XX' and (r, c) not in anchors_set:
-		count += 1
-		r += dr
-		c += dc
-	return count
 
 
 def score_word(cells, new_blanks, blanks_board, bonus_board):
@@ -261,257 +240,98 @@ def extract_words(board_after, placements, horizontal):
 	return out
 
 
-def _gen_for_direction(board, rack, bonus_board, blanks_board, trie, dictionary_set,
-					   first_move, horizontal, results, only_check_exists):
-	"""Generate moves in one direction (horizontal=True or vertical=False)."""
-	anchors = _find_anchors(board, bonus_board, first_move)
-	anchors_set = set(anchors)
-	size = len(board)
-	cross = _compute_cross_checks(board, dictionary_set, horizontal)
-	if horizontal:
-		step_dr, step_dc = 0, 1
-		back_dr, back_dc = 0, -1
-	else:
-		step_dr, step_dc = 1, 0
-		back_dr, back_dc = -1, 0
+def _walk_plays(board, tiles, bonus_board, trie, dictionary_set, first_move, horizontal, found, every=False, deadline=float('inf')):
+	"""Call found(placements) for each legal play in one direction, until it returns True. Returns whether it did.
 
-	for anchor_r, anchor_c in anchors:
-		if only_check_exists and results:
-			return
-		# If there's an existing tile immediately before the anchor, the prefix is fixed.
-		pr, pc = anchor_r + back_dr, anchor_c + back_dc
-		if 0 <= pr < size and 0 <= pc < size and board[pr][pc]:
-			# Walk back to find start of existing prefix
-			sr, sc = pr, pc
-			while 0 <= sr + back_dr < size and 0 <= sc + back_dc < size and board[sr + back_dr][sc + back_dc]:
-				sr += back_dr
-				sc += back_dc
-			# Walk the trie through the existing prefix
-			node = trie
-			ok = True
-			rr, cc = sr, sc
-			while (rr, cc) != (anchor_r, anchor_c):
-				letter = board[rr][cc]
-				if letter not in node.children:
-					ok = False
-					break
-				node = node.children[letter]
-				rr += step_dr
-				cc += step_dc
-			if not ok:
-				continue
-			_extend_right(anchor_r, anchor_c, anchor_r, anchor_c, node, rack, [],
-						  board, bonus_board, blanks_board, trie, dictionary_set,
-						  horizontal, cross, results, only_check_exists, step_dr, step_dc)
-		else:
-			max_left = _max_left_empty(board, bonus_board, anchor_r, anchor_c, horizontal, anchors_set)
-			_left_part(anchor_r, anchor_c, trie, rack, [],
-					   max_left, board, bonus_board, blanks_board, trie, dictionary_set,
-					   horizontal, cross, results, only_check_exists, step_dr, step_dc)
-
-
-def _left_part(anchor_r, anchor_c, node, rack, prefix, limit,
-			   board, bonus_board, blanks_board, trie, dictionary_set,
-			   horizontal, cross, results, only_check_exists, step_dr, step_dc):
-	"""Try every start of a word that ends right before the anchor. prefix is its (letter, blank) pairs in reading order.
-
-	The cells it covers touch no tiles, so they need no cross-checks.
-	"""
-	if only_check_exists and results:
-		return
-	if time.monotonic() > results.deadline:
-		raise _OutOfTime
-	size = len(prefix)
-	placements = [(anchor_r - step_dr * (size - i), anchor_c - step_dc * (size - i), letter, blank) for i, (letter, blank) in enumerate(prefix)]
-	_extend_right(anchor_r, anchor_c, anchor_r, anchor_c, node, rack, placements,
-				  board, bonus_board, blanks_board, trie, dictionary_set,
-				  horizontal, cross, results, only_check_exists, step_dr, step_dc)
-	if limit == 0:
-		return
-	for tile in dict.fromkeys(rack):
-		new_rack = rack[:]
-		new_rack.remove(tile)
-		for letter in node.children if tile == '_' else (tile,):
-			if letter in node.children:
-				_left_part(anchor_r, anchor_c, node.children[letter], new_rack, prefix + [(letter, tile == '_')], limit - 1,
-						   board, bonus_board, blanks_board, trie, dictionary_set,
-						   horizontal, cross, results, only_check_exists, step_dr, step_dc)
-
-
-def _extend_right(anchor_r, anchor_c, cur_r, cur_c, node, rack, placements,
-				  board, bonus_board, blanks_board, trie, dictionary_set,
-				  horizontal, cross, results, only_check_exists, step_dr, step_dc):
-	if only_check_exists and results:
-		return
-	if time.monotonic() > results.deadline:
-		raise _OutOfTime
-	on_board = 0 <= cur_r < len(board) and 0 <= cur_c < len(board)
-	if not on_board or not board[cur_r][cur_c]:
-		# Record if word ends here
-		if node.is_word and placements:
-			# Must have crossed the anchor
-			crossed = any(_is_at_or_past_anchor(p[0], p[1], anchor_r, anchor_c, step_dr, step_dc) for p in placements)
-			if crossed:
-				_record_move(placements, board, blanks_board, bonus_board, horizontal,
-							 dictionary_set, results)
-				if only_check_exists and results:
-					return
-		if not on_board:
-			return
-		if bonus_board[cur_r][cur_c] == 'XX':
-			return
-		cross_allowed, _cs = cross.get((cur_r, cur_c), (set(ALPHA), 0))
-		seen = set()
-		for idx, tile in enumerate(rack):
-			if tile in seen:
-				continue
-			seen.add(tile)
-			if tile == '_':
-				for letter in node.children:
-					if letter not in cross_allowed:
-						continue
-					new_rack = rack[:idx] + rack[idx + 1:]
-					new_placements = placements + [(cur_r, cur_c, letter, True)]
-					_extend_right(anchor_r, anchor_c, cur_r + step_dr, cur_c + step_dc,
-								  node.children[letter], new_rack, new_placements,
-								  board, bonus_board, blanks_board, trie, dictionary_set,
-								  horizontal, cross, results, only_check_exists,
-								  step_dr, step_dc)
-			else:
-				if tile not in node.children:
-					continue
-				if tile not in cross_allowed:
-					continue
-				new_rack = rack[:idx] + rack[idx + 1:]
-				new_placements = placements + [(cur_r, cur_c, tile, False)]
-				_extend_right(anchor_r, anchor_c, cur_r + step_dr, cur_c + step_dc,
-							  node.children[tile], new_rack, new_placements,
-							  board, bonus_board, blanks_board, trie, dictionary_set,
-							  horizontal, cross, results, only_check_exists,
-							  step_dr, step_dc)
-	else:
-		letter = board[cur_r][cur_c]
-		child = node.children.get(letter)
-		if child is None:
-			return
-		_extend_right(anchor_r, anchor_c, cur_r + step_dr, cur_c + step_dc,
-					  child, rack, placements,
-					  board, bonus_board, blanks_board, trie, dictionary_set,
-					  horizontal, cross, results, only_check_exists, step_dr, step_dc)
-
-
-def _is_at_or_past_anchor(r, c, anchor_r, anchor_c, step_dr, step_dc):
-	if step_dc == 1:
-		return c >= anchor_c
-	return r >= anchor_r
-
-
-def _record_move(placements, board, blanks_board, bonus_board, horizontal,
-				 dictionary_set, results):
-	board_after = [row[:] for row in board]
-	for r, c, letter, _is_blank in placements:
-		board_after[r][c] = letter
-	words = extract_words(board_after, placements, horizontal)
-	if not words:
-		return
-	for w, _ in words:
-		if w not in dictionary_set:
-			return
-	new_blanks = {(p[0], p[1]) for p in placements if p[3]}
-	score = score_words(words, new_blanks, blanks_board, bonus_board, len(placements))
-	results.append({
-		'placements': [{'row': p[0], 'col': p[1], 'letter': p[2], 'blank': p[3]} for p in placements],
-		'score': score,
-		'words': [w for w, _ in words],
-		'horizontal': horizontal,
-	})
-
-
-def generate_moves(board, rack, bonus_board, blanks_board, trie, dictionary_set,
-				   first_move=False, only_check_exists=False, seconds=None):
-	"""Generate every legal move for the given rack on the given board.
-
-	Returns a list of dicts with keys: placements, score, words, horizontal.
-	If only_check_exists=True, returns as soon as one move is found.
-	A full search stops after that many seconds, SEARCH_SECONDS by default (racks with two blanks can take several seconds) and returns what it found;
-	only_check_exists has no time limit, since it ends at the first move and a wrong "no moves" could end the game.
-	"""
-	seconds = seconds or SEARCH_SECONDS
-	results = _Results()
-	start = time.monotonic()
-	# Horizontal
-	if not only_check_exists:
-		results.deadline = start + seconds / 2
-	try:
-		_gen_for_direction(board, list(rack), bonus_board, blanks_board, trie, dictionary_set,
-						   first_move, True, results, only_check_exists)
-	except _OutOfTime:
-		pass
-	if only_check_exists and results:
-		return list(results)
-	# Vertical (same anchors logic but with stepping down)
-	if not only_check_exists:
-		results.deadline = start + seconds
-	try:
-		_gen_for_direction(board, list(rack), bonus_board, blanks_board, trie, dictionary_set,
-						   first_move, False, results, only_check_exists)
-	except _OutOfTime:
-		pass
-	return list(results)
-
-
-def tiles_can_play(board, tiles, bonus_board, trie, dictionary_set, first_move=False):
-	"""True if some rack of up to 7 of these tiles has a legal play.
-
-	Walks the trie once per starting cell and skips starts that can't reach an anchor, because
-	generate_moves takes minutes with a full bag and misses some plays.
+	Walks the trie once per starting cell and skips starts that can't reach an anchor. The board holds the
+	placed letters during each call. placements are (r, c, letter, blank). With every, a blank is also tried as
+	the letters still in hand, which only matters for scores.
 	"""
 	size = len(board)
+	dr, dc = (0, 1) if horizontal else (1, 0)
 	left = {letter: tiles.count(letter) for letter in set(tiles)}
 	anchors = set(_find_anchors(board, bonus_board, first_move))
-	for horizontal in (True, False):
-		dr, dc = (0, 1) if horizontal else (1, 0)
-		cross = _compute_cross_checks(board, dictionary_set, horizontal)
-		allowed = {cell: letters if left.get('_') else letters & left.keys() for cell, (letters, _score) in cross.items() if bonus_board[cell[0]][cell[1]] != 'XX'}
+	cross = _compute_cross_checks(board, dictionary_set, horizontal)
+	allowed = {cell: letters if left.get('_') else letters & left.keys() for cell, letters in cross.items() if bonus_board[cell[0]][cell[1]] != 'XX'}
+	placed = []
 
-		def walk(r, c, node, placed, anchored):
-			on_board = r < size and c < size
-			if on_board and board[r][c]:
-				child = node.children.get(board[r][c])
-				return child is not None and walk(r + dr, c + dc, child, placed, anchored)
-			if anchored and node.is_word:
-				return True
-			if not on_board or placed == 7:
-				return False
-			for letter in allowed.get((r, c), ()):
-				child = node.children.get(letter)
-				if child is None:
-					continue
-				tile = letter if left.get(letter) else '_'
+	def walk(r, c, node, anchored):
+		if time.monotonic() > deadline:
+			raise _OutOfTime
+		on_board = r < size and c < size
+		if on_board and board[r][c]:
+			child = node.children.get(board[r][c])
+			return child is not None and walk(r + dr, c + dc, child, anchored)
+		if anchored and node.is_word and found(placed):
+			return True
+		if not on_board or len(placed) == 7 or (r, c) not in allowed:
+			return False
+		anchored = anchored or (r, c) in anchors
+		letters = allowed[r, c]
+		for letter, child in node.children.items():
+			if letter not in letters:
+				continue
+			for tile in (letter, '_'):
 				if not left.get(tile):
 					continue
 				left[tile] -= 1
-				found = walk(r + dr, c + dc, child, placed + 1, anchored or (r, c) in anchors)
+				board[r][c] = letter
+				placed.append((r, c, letter, tile == '_'))
+				stop = walk(r + dr, c + dc, child, anchored)
+				placed.pop()
+				board[r][c] = ''
 				left[tile] += 1
-				if found:
+				if stop:
 					return True
-			return False
+				if not every:
+					break
+		return False
 
-		starts = []
-		for r in range(size):
-			for c in range(size):
-				if r - dr >= 0 and c - dc >= 0 and board[r - dr][c - dc]:
-					continue
-				rr, cc, gap = r, c, 0
-				while rr < size and cc < size and gap < 7 and (board[rr][cc] or allowed.get((rr, cc))):
-					if (rr, cc) in anchors:
-						starts.append((gap, r, c))
-						break
-					gap += not board[rr][cc]
-					rr, cc = rr + dr, cc + dc
-		if any(walk(r, c, trie, 0, False) for _gap, r, c in sorted(starts)):
-			return True
-	return False
+	starts = []
+	for r in range(size):
+		for c in range(size):
+			if r - dr >= 0 and c - dc >= 0 and board[r - dr][c - dc]:
+				continue
+			rr, cc, gap = r, c, 0
+			while rr < size and cc < size and gap < 7 and (board[rr][cc] or allowed.get((rr, cc))):
+				if (rr, cc) in anchors:
+					starts.append((gap, r, c))
+					break
+				gap += not board[rr][cc]
+				rr, cc = rr + dr, cc + dc
+	return any(walk(r, c, trie, False) for _gap, r, c in sorted(starts))
+
+
+def generate_moves(board, rack, bonus_board, blanks_board, trie, dictionary_set, first_move=False):
+	"""Generate every legal move for the given rack on the given board.
+
+	Returns a list of dicts with keys: placements, score, words, horizontal.
+	Stops after SEARCH_SECONDS and returns what it found.
+	"""
+	moves = []
+	start = time.monotonic()
+	for horizontal, deadline in ((True, start + SEARCH_SECONDS / 2), (False, start + SEARCH_SECONDS)):
+		filled = [list(row) for row in board]
+
+		def record(placed):
+			words = extract_words(filled, placed, horizontal)
+			moves.append({
+				'placements': [{'row': r, 'col': c, 'letter': letter, 'blank': blank} for r, c, letter, blank in placed],
+				'score': score_words(words, {(r, c) for r, c, _letter, blank in placed if blank}, blanks_board, bonus_board, len(placed)),
+				'words': [w for w, _cells in words],
+				'horizontal': horizontal,
+			})
+		try:
+			_walk_plays(filled, rack, bonus_board, trie, dictionary_set, first_move, horizontal, record, every=True, deadline=deadline)
+		except _OutOfTime:
+			pass
+	return moves
+
+
+def tiles_can_play(board, tiles, bonus_board, trie, dictionary_set, first_move=False):
+	"""True if some rack of up to 7 of these tiles has a legal play."""
+	board = [list(row) for row in board]
+	return any(_walk_plays(board, tiles, bonus_board, trie, dictionary_set, first_move, horizontal, lambda _placed: True) for horizontal in (True, False))
 
 
 def pick_stacker_move(moves):

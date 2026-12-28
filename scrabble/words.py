@@ -1,11 +1,10 @@
 # scrabble - Developed by acidvegas in Python (https://github.com/acidvegas)
 # words.py
 
+import gc
 import os
 import re
 import urllib.request
-
-import move_gen
 
 
 DICT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'words', 'nwl2023.txt')
@@ -81,8 +80,8 @@ def load_dictionary():
 
 
 DICTIONARY, DEFINITIONS = load_dictionary()
-WORD_TRIE = move_gen.build_trie(DICTIONARY)
-print(f'Built move-gen trie ({len(DICTIONARY)} words)')
+gc.collect()
+gc.freeze() # the garbage collector would stop everything for a moment each time it went through all of these
 
 
 def check_dictionary(word):

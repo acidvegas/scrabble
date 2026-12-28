@@ -15,14 +15,14 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
 
 import arcade
-import move_gen
 import progress
+import search
 import solo
 from auth import USERNAME_RE, arcade_sync_loop, attempt, blocked, captcha_create, captcha_verify, create_session, get_request_user_id, get_username, name_taken
 from boards import BOARD_SIZE, CLASSIC_BOARDS
-from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, TURN_COUNTS, TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, rack_value, unseen_has_moves, record_held_play, record_history, set_last_action, start_clock, touch_room, unseen_counts, highest_active_other
+from game import AI_TOKEN, MAX_PLAYERS_CAP, MIN_PLAYERS, RNG, SPECTATOR_SLOT, SPEED_MAX_TURNS, SPEED_TURN_SECONDS, TURN_COUNTS, TURN_SECONDS, advance_turn, after_action_speed, ai_take_turn, apply_play, check_placement, check_speed_timeout, clean_name, clean_placements, end_turn, filled_slots, finalize_game, get_ai_slot, new_game, new_room, placement_words, play_ends_game, player_has_moves, position_of, rack_value, unseen_has_moves, record_held_play, record_history, set_last_action, start_clock, touch_room, unseen_counts, highest_active_other
 from storage import DB_LOCK, HINT_TOKEN_CAP, WINS_PER_TOKEN, backup_loop, db_connect, delete_room_persisted, delete_user, get_hint_tokens, hash_token, init_db, load_rooms, meta_get, prune_sessions, run_daily_backup, save_room
-from words import DICTIONARY, WORD_TRIE, check_dictionary, fetch_definition
+from words import check_dictionary, fetch_definition
 
 
 app = Flask(__name__)
@@ -32,8 +32,8 @@ app.config['MAX_CONTENT_LENGTH'] = 64 * 1024 # no request needs more than a few 
 CACHE_VERSION = int(time.time())
 PUBLIC_URL = os.environ.get('SCRABBLE_PUBLIC_URL', '').rstrip('/') # canonical site for crawlers and share cards, e.g. https://scrabble.acid.vegas (unset: the request host)
 
-ROOMS_LOCK = threading.RLock()
-MAX_ROOMS = 100
+ROOMS_LOCK = threading.RLock() # held to add rooms or go through all of them. Each room has its own lock for its game. Someone holding a room's lock must not wait for this one
+MAX_ROOMS = 1000
 MAX_ROOMS_PER_IP = 5 # open (not game over) rooms one IP may have created at once
 ROOM_TIMEOUT_SECONDS = 24 * 60 * 60
 SOLO_KEEP_SECONDS = 60 * 60 # finished solo rooms go sooner, nobody is coming back for a rematch
@@ -50,18 +50,18 @@ MAX_SPECTATORS_PER_IP = 10 # watchers one IP keeps per room, its oldest is dropp
 
 def reap_old_rooms():
 	now = time.time()
-	stale = [rid for rid, room in rooms.items() if now - room.get('last_activity', room.get('created_at', now)) > (SOLO_KEEP_SECONDS if room['game'].get('solo') and room['game']['game_over'] else ROOM_TIMEOUT_SECONDS)]
-	if not stale:
-		return
-	for rid in stale:
-		room = rooms.get(rid)
-		if room and not room['game']['game_over']:
-			try:
-				finalize_game(room, 'timeout')
-			except Exception as e:
-				print(f'timeout finalize failed for {rid}: {e}')
-		rooms.pop(rid, None)
-		delete_room_persisted(rid)
+	stale = [(rid, room) for rid, room in list(rooms.items()) if now - room.get('last_activity', room.get('created_at', now)) > (SOLO_KEEP_SECONDS if room['game'].get('solo') and room['game']['game_over'] else ROOM_TIMEOUT_SECONDS)]
+	for rid, room in stale:
+		with room.lock:
+			if rooms.get(rid) is not room:
+				continue
+			if not room['game']['game_over']:
+				try:
+					finalize_game(room, 'timeout')
+				except Exception as e:
+					print(f'timeout finalize failed for {rid}: {e}')
+			rooms.pop(rid, None)
+			delete_room_persisted(rid)
 
 
 def reaper_loop():
@@ -83,6 +83,7 @@ def save_rooms():
 init_db()
 progress.init_db()
 solo.init_db()
+search.start()
 rooms = load_rooms()
 reap_old_rooms()
 atexit.register(save_rooms)
@@ -101,6 +102,14 @@ def arcade_down(e):
 	'''Fail hard when acid-arcade-db is unreachable instead of treating the player as a guest.'''
 
 	return jsonify({'error': 'account server is down'}), 503
+
+
+@app.errorhandler(search.SearchFailed)
+def search_failed(e):
+	'''Answer when the daily puzzle could not be made.'''
+
+	print(f'search failed: {e}')
+	return jsonify({'error': 'Something went wrong, try again'}), 503
 
 
 @app.errorhandler(arcade.ArcadeError)
@@ -210,7 +219,7 @@ def notify_room(rid):
 
 
 def rooms_locked(fn):
-	"""Run a route while holding ROOMS_LOCK so room state changes don't interleave."""
+	"""Run a route that adds rooms or goes through all of them while holding ROOMS_LOCK."""
 	@functools.wraps(fn)
 	def wrapper(*args, **kwargs):
 		with ROOMS_LOCK:
@@ -218,8 +227,23 @@ def rooms_locked(fn):
 	return wrapper
 
 
+def room_locked(fn):
+	"""Run a route while holding the lock of the room it asks for, so changes to one game don't interleave and other games don't wait. The route itself answers when there is no such room."""
+	@functools.wraps(fn)
+	def wrapper(*args, **kwargs):
+		while True:
+			rid  = request_rid()
+			room = rooms.get(rid)
+			if room is None:
+				return fn(*args, **kwargs)
+			with room.lock:
+				if rooms.get(rid) is room: # it may have closed during the wait
+					return fn(*args, **kwargs)
+	return wrapper
+
+
 def user_first(fn):
-	"""Look up the signed in player into g.user_id before the route takes ROOMS_LOCK, so a slow acid-arcade-db only delays this request and not every room."""
+	"""Look up the signed in player into g.user_id before the route takes a lock, so a slow acid-arcade-db only delays this request."""
 	@functools.wraps(fn)
 	def wrapper(*args, **kwargs):
 		g.user_id = get_request_user_id()
@@ -228,14 +252,14 @@ def user_first(fn):
 
 
 @app.route('/events')
+@room_locked
 def events():
-	with ROOMS_LOCK:
-		room, _game, _slot = get_ctx()
-		if room is None:
-			return Response('event: error\ndata: invalid_room\n\n', mimetype='text/event-stream', status=404)
-		rid = room['_rid']
-		user_ids = room.get('user_ids') or []
-		uid = user_ids[_slot] if 0 <= _slot < len(user_ids) else None
+	room, _game, _slot = get_ctx()
+	if room is None:
+		return Response('event: error\ndata: invalid_room\n\n', mimetype='text/event-stream', status=404)
+	rid = room['_rid']
+	user_ids = room.get('user_ids') or []
+	uid = user_ids[_slot] if 0 <= _slot < len(user_ids) else None
 	ip = request.remote_addr
 	q = queue.Queue(maxsize=64)
 	with SUBSCRIBERS_LOCK:
@@ -295,14 +319,18 @@ def make_room_id():
 			return rid
 
 
+def request_rid():
+	"""The room id a request asks for."""
+	data = request.args if request.method == 'GET' else request.get_json(silent=True) or {}
+	return (data.get('room_id') or '').lower().strip()
+
+
 def get_ctx():
+	rid = request_rid()
 	if request.method == 'GET':
-		rid = (request.args.get('room_id') or '').lower()
 		token = request.headers.get('X-Player-Token') or ''
 	else:
-		data = request.get_json(silent=True) or {}
-		rid = (data.get('room_id') or '').lower()
-		token = data.get('player_token') or ''
+		token = (request.get_json(silent=True) or {}).get('player_token') or ''
 	if not rid or rid not in rooms:
 		return None, None, None
 	room = rooms[rid]
@@ -318,37 +346,58 @@ def get_ctx():
 	return room, room['game'], slot
 
 
-def maybe_run_ai(room):
-	"""If it's the AI's turn and the think-delay has elapsed, take the turn. Returns True if it did."""
+def computer_due(room):
+	"""True if it's the computer's turn, its think delay has passed and no search for it is running."""
 	game = room['game']
-	if not game.get('vs_computer'):
-		return False
-	if game['game_over']:
-		return False
-	ai_slot = get_ai_slot(game)
-	if ai_slot is None or game['current'] != ai_slot:
-		return False
-	if time.time() < game.get('ai_play_after', 0):
-		return False
-	ai_take_turn(room)
-	after_action_speed(room, ai_slot)
-	touch_room(room)
-	return True
+	return bool(game.get('vs_computer')) and not game['game_over'] and not room.thinking and game['current'] == get_ai_slot(game) and time.time() >= game.get('ai_play_after', 0)
+
+
+def computer_turn(rid, room, game, position):
+	"""Search for the computer's play without holding the room, then make it if the game hasn't moved on."""
+	try:
+		chosen = search.pick(position, game['blanks'], game.get('ai_difficulty', 50), game.get('ai_style', 'score'))
+		failed = False
+	except Exception as e:
+		print(f'computer search failed for {rid}: {e}')
+		failed = True
+	with room.lock:
+		room.thinking = False
+		slot = get_ai_slot(game)
+		if rooms.get(rid) is not room or room['game'] is not game or game['game_over'] or game['current'] != slot or position_of(game, game['racks'][slot]) != position:
+			return
+		if failed:
+			game['ai_play_after'] = time.time() + 5 # then the timer tries again
+			return
+		try:
+			ai_take_turn(room, chosen)
+			after_action_speed(room, slot)
+			touch_room(room)
+			save_room(rid, room)
+			notify_room(rid)
+		except Exception as e:
+			print(f'computer turn failed for {rid}: {e}')
 
 
 def run_timers():
-	"""Skip Speed turns that ran out and play the computer turns that are due, so clients only hear about changes instead of asking every second."""
+	"""Skip Speed turns that ran out and start the computer turns that are due, so clients only hear about changes instead of asking every second."""
 	for rid, room in list(rooms.items()):
-		with ROOMS_LOCK:
-			if rid not in rooms:
+		if not room.lock.acquire(blocking=False):
+			continue # in use, so look again next time instead of holding up every other room
+		try:
+			if rooms.get(rid) is not room:
 				continue
 			room['_rid'] = rid
-			try:
-				if check_speed_timeout(room) or maybe_run_ai(room):
-					save_room(rid, room)
-					notify_room(rid)
-			except Exception as e:
-				print(f'timers failed for {rid}: {e}')
+			if check_speed_timeout(room):
+				save_room(rid, room)
+				notify_room(rid)
+			if computer_due(room):
+				game = room['game']
+				room.thinking = True
+				threading.Thread(target=computer_turn, args=(rid, room, game, position_of(game, game['racks'][get_ai_slot(game)])), daemon=True).start()
+		except Exception as e:
+			print(f'timers failed for {rid}: {e}')
+		finally:
+			room.lock.release()
 
 
 def timer_loop():
@@ -403,15 +452,14 @@ def sitemap():
 
 
 @app.route('/room_exists/<rid>')
-@rooms_locked
 def room_exists(rid):
 	rid = rid.lower()
 	if blocked('room', request.remote_addr):
 		return jsonify({'error': ROOM_TRIES}), 429
-	if rid not in rooms:
+	room = rooms.get(rid)
+	if room is None:
 		attempt('room', request.remote_addr)
 		return jsonify({'exists': False})
-	room = rooms[rid]
 	max_players = room['game'].get('max_players', 2)
 	filled = len(filled_slots(room))
 	return jsonify({
@@ -474,12 +522,13 @@ def seat_profile(room: dict, slot: int, user_id: int):
 def refresh_seats(user_id: int):
 	'''Show a player's new look in every room they sit in. Callers hold ROOMS_LOCK.'''
 
-	for rid, room in rooms.items():
-		uids = room.get('user_ids') or []
-		if user_id in uids:
-			seat_profile(room, uids.index(user_id), user_id)
-			save_room(rid, room)
-			notify_room(rid)
+	for rid, room in list(rooms.items()):
+		with room.lock:
+			uids = room.get('user_ids') or []
+			if user_id in uids and rooms.get(rid) is room:
+				seat_profile(room, uids.index(user_id), user_id)
+				save_room(rid, room)
+				notify_room(rid)
 
 
 def note_seat_ip(room: dict, slot: int):
@@ -500,7 +549,7 @@ def room_limits():
 	reap_old_rooms()
 	if len(rooms) >= MAX_ROOMS:
 		return jsonify({'error': f'Server full (max {MAX_ROOMS} concurrent rooms). Try again later.'}), 503
-	if sum(1 for r in rooms.values() if r.get('creator_ip') == request.remote_addr and not r['game']['game_over']) >= MAX_ROOMS_PER_IP:
+	if sum(1 for r in list(rooms.values()) if r.get('creator_ip') == request.remote_addr and not r['game']['game_over']) >= MAX_ROOMS_PER_IP:
 		return jsonify({'error': f'you already have {MAX_ROOMS_PER_IP} open rooms, finish or leave one first'}), 429
 	return None
 
@@ -579,7 +628,7 @@ def create_room():
 
 @app.route('/join_room', methods=['POST'])
 @user_first
-@rooms_locked
+@room_locked
 def join_room():
 	data = request.get_json(silent=True) or {}
 	rid = (data.get('room_id') or '').lower().strip()
@@ -665,11 +714,13 @@ def solo_start(kind):
 			return jsonify({'error': 'You already played today, come back tomorrow'}), 409
 		setup = solo.daily_game(day) # before taking ROOMS_LOCK, because the first player of the day waits for the puzzle to be made
 	with ROOMS_LOCK:
-		mine = next((rid for rid, r in rooms.items() if r['game'].get('solo') == kind and not r['game']['game_over'] and r['game'].get('day', day) == day and g.user_id is not None and g.user_id in r['user_ids']), None)
+		mine = next((rid for rid, r in list(rooms.items()) if r['game'].get('solo') == kind and not r['game']['game_over'] and r['game'].get('day', day) == day and g.user_id is not None and g.user_id in r['user_ids']), None)
 		if mine:
 			token = secrets.token_urlsafe(16)
-			rooms[mine]['players'][token] = 0
-			save_room(mine, rooms[mine])
+			room  = rooms[mine]
+			with room.lock:
+				room['players'][token] = 0
+				save_room(mine, room)
 			return jsonify({'room_id': mine, 'player_token': token})
 		full = room_limits()
 		if full:
@@ -687,7 +738,7 @@ def solo_start(kind):
 
 
 @app.route('/share_pending', methods=['POST'])
-@rooms_locked
+@room_locked
 def share_pending():
 	room, game, slot = get_ctx()
 	if game is None:
@@ -726,7 +777,7 @@ def share_pending():
 
 
 @app.route('/watch_room', methods=['POST'])
-@rooms_locked
+@room_locked
 def watch_room():
 	data = request.get_json(silent=True) or {}
 	rid = (data.get('room_id') or '').lower().strip()
@@ -759,7 +810,7 @@ def watch_room():
 
 
 @app.route('/set_name', methods=['POST'])
-@rooms_locked
+@room_locked
 def set_name():
 	room, game, slot = get_ctx()
 	if room is None:
@@ -788,8 +839,24 @@ def set_name():
 
 
 @app.route('/state')
-@rooms_locked
 def state():
+	"""What a client shows. Word searches it depends on run between tries, while the room is free for others."""
+	checked = {}
+	while True:
+		try:
+			return state_view(checked)
+		except search.Unchecked as e:
+			checked[e.position] = search.can_play(e.position)
+
+
+@room_locked
+def state_view(checked):
+	def can_play(position):
+		answer = checked.get(position, search.CHECKS.get(position))
+		if answer is None:
+			raise search.Unchecked(position)
+		return answer
+
 	room, game, slot = get_ctx()
 	if game is None:
 		return jsonify({'error': 'invalid_room'}), 404
@@ -797,13 +864,13 @@ def state():
 	is_spectator = slot == SPECTATOR_SLOT
 	no_moves = False
 	if (not is_spectator) and (not game['game_over']) and slot == game['current'] and not game['first_move']:
-		no_moves = not player_has_moves(game, slot)
+		no_moves = not player_has_moves(game, slot, can_play)
 		if no_moves:
 			max_players_local = game.get('max_players', 2)
 			if len(game['bag']) < 7:
-				stuck = all(not player_has_moves(game, i) for i in range(max_players_local) if i != slot)
+				stuck = all(not player_has_moves(game, i, can_play) for i in range(max_players_local) if i != slot)
 			else: # players can still swap, so it's only over if no tile left could help
-				stuck = not unseen_has_moves(game)
+				stuck = not unseen_has_moves(game, can_play)
 			if stuck:
 				for i in range(max_players_local if not game.get('solo') else 0):
 					game['scores'][i] -= rack_value(game['racks'][i])
@@ -813,8 +880,7 @@ def state():
 	user_ids = room.get('user_ids') or []
 	uid = user_ids[slot] if 0 <= slot < len(user_ids) else None
 	ai_thinking = bool(game.get('vs_computer') and not game['game_over']
-					   and game['current'] == get_ai_slot(game)
-					   and time.time() < game.get('ai_play_after', 0))
+					   and game['current'] == get_ai_slot(game))
 	return jsonify({
 		'board': game['board'],
 		'blanks': game['blanks'],
@@ -876,7 +942,7 @@ def state():
 
 
 @app.route('/validate', methods=['POST'])
-@rooms_locked
+@room_locked
 def validate():
 	room, game, slot = get_ctx()
 	if game is None:
@@ -921,7 +987,7 @@ PLACEMENT_ERRORS = {
 
 
 @app.route('/submit', methods=['POST'])
-@rooms_locked
+@room_locked
 def submit():
 	room, game, slot = get_ctx()
 	if game is None:
@@ -981,54 +1047,74 @@ def submit():
 	})
 
 
+NO_HINT = 'No possible plays with your rack — token refunded'
+
+
 @app.route('/hint', methods=['POST'])
-@rooms_locked
 def hint():
+	"""Spend a hint token on where the highest scoring play goes. The search runs after letting go of the room."""
+	paid, refusal = pay_for_hint()
+	if refusal:
+		return refusal
+	game, slot, uid, tokens, position = paid
+	try:
+		best = search.pick(position, game['blanks'])
+	except search.SearchFailed as e:
+		print(f'hint search failed: {e}')
+		refund_hint(game, slot, uid)
+		return jsonify({'error': 'Could not look for a play, try again'}), 503
+	if best is None:
+		refund_hint(game, slot, uid)
+		return jsonify({'error': NO_HINT, 'refunded': True}), 200
+	cells = [{'row': p['row'], 'col': p['col']} for p in best['placements']]
+	return jsonify({'cells': cells, 'tokens_remaining': max(0, tokens - 1)})
+
+
+@room_locked
+def pay_for_hint():
+	"""Take a hint token. Returns ((game, slot, user id, tokens before, position to search), None), or (None, error response)."""
 	room, game, slot = get_ctx()
 	if game is None:
-		return jsonify({'error': 'invalid_room'}), 404
+		return None, (jsonify({'error': 'invalid_room'}), 404)
 	if game['game_over']:
-		return jsonify({'error': 'Game over'}), 403
+		return None, (jsonify({'error': 'Game over'}), 403)
 	if slot == SPECTATOR_SLOT:
-		return jsonify({'error': 'Spectators cannot use hints'}), 403
+		return None, (jsonify({'error': 'Spectators cannot use hints'}), 403)
 	if game.get('solo'):
-		return jsonify({'error': 'No hints in solo modes'}), 403
+		return None, (jsonify({'error': 'No hints in solo modes'}), 403)
 	if slot != game['current']:
-		return jsonify({'error': 'Not your turn'}), 403
+		return None, (jsonify({'error': 'Not your turn'}), 403)
 	user_ids = room.get('user_ids') or []
 	uid = user_ids[slot] if slot < len(user_ids) else None
 	if uid is None:
-		return jsonify({'error': 'You must be signed in to use hints'}), 403
+		return None, (jsonify({'error': 'You must be signed in to use hints'}), 403)
+	position = position_of(game, game['racks'][slot])
+	if search.CHECKS.get(position) is False: # hints with no play are refunded, so asking over and over must not cost a search each time
+		return None, (jsonify({'error': NO_HINT, 'refunded': True}), 200)
 	# Check and consume a token atomically
 	with DB_LOCK:
 		with db_connect() as c:
 			row = c.execute('SELECT hint_tokens FROM user_stats WHERE user_id=?', (uid,)).fetchone()
 			tokens = (row['hint_tokens'] if row else 0) or 0
 			if tokens < 1:
-				return jsonify({'error': 'No hint tokens available'}), 400
+				return None, (jsonify({'error': 'No hint tokens available'}), 400)
 			c.execute('UPDATE user_stats SET hint_tokens = hint_tokens - 1 WHERE user_id=?', (uid,))
 			c.commit()
-	rack = game['racks'][slot]
-	moves = move_gen.generate_moves(
-		game['board'], rack, game['bonus_board'], game['blanks'],
-		WORD_TRIE, DICTIONARY, first_move=game['first_move'],
-	)
-	if not moves:
-		# Refund the token — nothing to hint
-		with DB_LOCK:
-			with db_connect() as c:
-				c.execute('UPDATE user_stats SET hint_tokens = MIN(?, hint_tokens + 1) WHERE user_id=?',
-						  (HINT_TOKEN_CAP, uid))
-				c.commit()
-		return jsonify({'error': 'No possible plays with your rack — token refunded', 'refunded': True}), 200
-	progress.note_action(game, slot, 'hints')
-	best = max(moves, key=lambda m: m['score'])
-	cells = [{'row': p['row'], 'col': p['col']} for p in best['placements']]
-	return jsonify({'cells': cells, 'tokens_remaining': max(0, tokens - 1)})
+	progress.note_action(game, slot, 'hints') # now, so a game won while the search runs still counts it
+	return (game, slot, uid, tokens, position), None
+
+
+def refund_hint(game, slot, uid):
+	"""Give back the token of a hint that found nothing."""
+	progress.track(game, slot)['hints'] -= 1
+	with DB_LOCK:
+		with db_connect() as c:
+			c.execute('UPDATE user_stats SET hint_tokens = MIN(?, hint_tokens + 1) WHERE user_id=?', (HINT_TOKEN_CAP, uid))
+			c.commit()
 
 
 @app.route('/pass', methods=['POST'])
-@rooms_locked
+@room_locked
 def pass_turn():
 	room, game, slot = get_ctx()
 	if game is None:
@@ -1057,7 +1143,7 @@ def pass_turn():
 
 
 @app.route('/swap', methods=['POST'])
-@rooms_locked
+@room_locked
 def swap():
 	room, game, slot = get_ctx()
 	if game is None:
@@ -1107,7 +1193,7 @@ def swap():
 
 
 @app.route('/challenge', methods=['POST'])
-@rooms_locked
+@room_locked
 def challenge():
 	room, game, slot = get_ctx()
 	if game is None:
@@ -1178,7 +1264,7 @@ def challenge():
 
 
 @app.route('/rematch', methods=['POST'])
-@rooms_locked
+@room_locked
 def rematch():
 	room, game, slot = get_ctx()
 	if room is None:
@@ -1235,7 +1321,7 @@ def rematch():
 
 
 @app.route('/forfeit', methods=['POST'])
-@rooms_locked
+@room_locked
 def forfeit():
 	room, game, slot = get_ctx()
 	if room is None:
@@ -1320,7 +1406,7 @@ def forfeit():
 
 
 @app.route('/chat', methods=['POST'])
-@rooms_locked
+@room_locked
 def post_chat():
 	room, game, slot = get_ctx()
 	if room is None:
@@ -1630,21 +1716,23 @@ def auth_delete():
 	if error:
 		return error
 	with ROOMS_LOCK:
-		for rid, room in rooms.items():
-			uids   = room.get('user_ids') or []
-			quits  = room.get('quit_user_ids') or {}
-			seated = [i for i, uid in enumerate(uids) if uid == user['id']]
-			if not seated and user['id'] not in quits.values():
-				continue
-			for i in seated:
-				uids[i] = None
-				room['names'][i] = f'P{i + 1}'
-				seat_profile(room, i, None)
-			room['quit_user_ids'] = {slot: uid for slot, uid in quits.items() if uid != user['id']}
-			if (room['game'].get('held_play') or {}).get('user_id') == user['id']:
-				room['game'].pop('held_play')
-			save_room(rid, room)
-			notify_room(rid)
+		for rid, room in list(rooms.items()):
+			with room.lock:
+				uids   = room.get('user_ids') or []
+				quits  = room.get('quit_user_ids') or {}
+				seated = [i for i, uid in enumerate(uids) if uid == user['id']]
+				if not seated and user['id'] not in quits.values():
+					continue
+				for i in seated:
+					uids[i] = None
+					room['names'][i] = f'P{i + 1}'
+					seat_profile(room, i, None)
+				room['quit_user_ids'] = {slot: uid for slot, uid in quits.items() if uid != user['id']}
+				if (room['game'].get('held_play') or {}).get('user_id') == user['id']:
+					room['game'].pop('held_play')
+				if rooms.get(rid) is room:
+					save_room(rid, room)
+				notify_room(rid)
 		delete_user(user['id'])
 	return jsonify({'ok': True})
 
@@ -1657,7 +1745,7 @@ def auth_active_rooms():
 	if uid is None:
 		return jsonify({'rooms': []})
 	out = []
-	for rid, room in rooms.items():
+	for rid, room in list(rooms.items()):
 		if room['game'].get('game_over'):
 			continue
 		uids = room.get('user_ids') or []
@@ -1691,7 +1779,7 @@ def leaderboard():
 
 
 @app.route('/define')
-@rooms_locked
+@room_locked
 def define():
 	'''Definition of a word played in this room. Challenge games keep it back until the end, since it tells whether the word is real.'''
 

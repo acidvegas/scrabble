@@ -37,4 +37,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD wget -qO- http://
 USER app
 
 # Start gunicorn with a single gevent worker (room state lives in process memory)
-CMD ["gunicorn", "--worker-class", "gevent", "--workers", "1", "--worker-connections", "1000", "--graceful-timeout", "5", "--bind", "0.0.0.0:1337", "app:app"]
+CMD ["gunicorn", "--worker-class", "gevent", "--workers", "1", "--worker-connections", "4000", "--graceful-timeout", "5", "--bind", "0.0.0.0:1337", "app:app"]

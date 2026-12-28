@@ -9,10 +9,9 @@ import random
 import threading
 import time
 
-import move_gen
+import search
 from boards import TILE_DISTRIBUTION, make_bonus_board
 from storage import DB_LOCK, db_connect
-from words import DICTIONARY, WORD_TRIE
 
 
 KINDS       = ('daily', 'attack')
@@ -72,8 +71,7 @@ def make_puzzle() -> dict:
 	rack   = [bag.pop() for _ in range(7)]
 	first  = True
 	for _ in range(RNG.randint(6, 10)):
-		moves = move_gen.generate_moves(board, rack, bonus, blanks, WORD_TRIE, DICTIONARY, first_move=first)
-		move  = move_gen.pick_move_by_difficulty(moves, 60, RNG)
+		move = search.pick((board, rack, bonus, first), blanks, 60)
 		for p in move['placements'] if move else []:
 			board[p['row']][p['col']] = p['letter']
 			rack.remove(p['letter'])
@@ -81,15 +79,12 @@ def make_puzzle() -> dict:
 		if not move:
 			bag, rack = rack + bag, []
 		rack += [bag.pop() for _ in range(7 - len(rack))]
-		time.sleep(0) # let other requests run between searches
 	deals = []
 	for i in range(5):
-		rack  = bag[i * 7:i * 7 + 7]
-		moves = move_gen.generate_moves(board, rack, bonus, blanks, WORD_TRIE, DICTIONARY, first_move=first, seconds=60)
-		if moves:
-			best = max(moves, key=lambda m: m['score'])
+		rack = bag[i * 7:i * 7 + 7]
+		best = search.pick((board, rack, bonus, first), blanks)
+		if best:
 			deals.append((best['score'], i, {'board': board, 'rack': rack, 'best': {'words': best['words'], 'score': best['score'], 'placements': best['placements']}}))
-		time.sleep(0)
 	return max(deals)[2] if deals and not first else make_puzzle()
 
 

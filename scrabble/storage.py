@@ -20,8 +20,18 @@ DB_LOCK = threading.Lock()
 ROOMS_DB_LOCK = threading.Lock()
 
 
+class Room(dict):
+	'''A room, saved as JSON. The lock and the thinking flag belong to this process and are never saved.'''
+
+	def __init__(self, *args):
+		super().__init__(*args)
+		self.lock     = threading.RLock() # held while a request reads or changes the room
+		self.thinking = False # a search for the computer's turn is running
+
+
 def db_connect():
 	conn = sqlite3.connect(DB_PATH)
+	conn.execute('PRAGMA synchronous=NORMAL') # with WAL, saves don't wait for the disk
 	conn.row_factory = sqlite3.Row
 	return conn
 
@@ -34,6 +44,7 @@ def hash_token(token: str) -> str:
 
 def init_db():
 	with db_connect() as c:
+		c.execute('PRAGMA journal_mode=WAL')
 		c.execute('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)')
 		c.execute('DROP TABLE IF EXISTS definitions')
 		c.execute('CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)')
@@ -72,6 +83,7 @@ def init_db():
 def init_rooms_db():
 	with ROOMS_DB_LOCK:
 		with sqlite3.connect(ROOMS_DB_PATH) as c:
+			c.execute('PRAGMA journal_mode=WAL')
 			c.execute('CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)')
 			c.execute('CREATE INDEX IF NOT EXISTS rooms_updated ON rooms(updated_at)')
 			c.commit()
@@ -82,6 +94,7 @@ def save_room(rid, room):
 		data = json.dumps(room)
 		with ROOMS_DB_LOCK:
 			with sqlite3.connect(ROOMS_DB_PATH) as c:
+				c.execute('PRAGMA synchronous=NORMAL')
 				c.execute('INSERT OR REPLACE INTO rooms(id, data, updated_at) VALUES(?, ?, ?)',
 						  (rid, data, int(time.time())))
 				c.commit()
@@ -107,7 +120,7 @@ def load_rooms():
 			with sqlite3.connect(ROOMS_DB_PATH) as c:
 				for rid, data in c.execute('SELECT id, data FROM rooms').fetchall():
 					try:
-						out[rid] = json.loads(data)
+						out[rid] = Room(json.loads(data))
 					except Exception as e:
 						print(f'skipping corrupt room {rid}: {e}')
 	except Exception as e:
@@ -244,33 +257,34 @@ def record_play_metrics(words, player_name, score, room_id, mode='classic', user
 			c.commit()
 	if not standard: # other board sizes score differently, so they can't set records
 		return
-	top_key = f'top_play_{mode}'
-	top_play = meta_get(top_key)
-	if top_play is None or score > top_play.get('score', 0):
-		meta_set(top_key, {
-			'words': words,
-			'player': player_name,
-			'user_id': user_id,
-			'score': score,
-			'room_id': room_id,
-			'at': int(time.time()),
-		})
-	long_key = f'longest_word_{mode}'
-	longest = meta_get(long_key)
-	longest_len = len(longest['word']) if longest else 0
-	for w in words:
-		if len(w) > longest_len:
-			longest = {
-				'word': w.upper(),
+	with DB_LOCK: # games in other rooms may be setting the same records
+		top_key = f'top_play_{mode}'
+		top_play = meta_get(top_key)
+		if top_play is None or score > top_play.get('score', 0):
+			meta_set(top_key, {
+				'words': words,
 				'player': player_name,
 				'user_id': user_id,
 				'score': score,
 				'room_id': room_id,
 				'at': int(time.time()),
-			}
-			longest_len = len(w)
-	if longest:
-		meta_set(long_key, longest)
+			})
+		long_key = f'longest_word_{mode}'
+		longest = meta_get(long_key)
+		longest_len = len(longest['word']) if longest else 0
+		for w in words:
+			if len(w) > longest_len:
+				longest = {
+					'word': w.upper(),
+					'player': player_name,
+					'user_id': user_id,
+					'score': score,
+					'room_id': room_id,
+					'at': int(time.time()),
+				}
+				longest_len = len(w)
+		if longest:
+			meta_set(long_key, longest)
 	_update_user_play_stats(user_id, words, score)
 	if score >= ARCADE_RECORD_PLAY:
 		push_arcade_event(user_id, 'record', f'played {max(words, key=len).upper()} for {score} points')
@@ -429,18 +443,19 @@ def record_game_end(room, reason):
 			push_arcade_event(uid, 'win', f'won a Scrabble game with {s} points')
 		others = [(room['names'][i] or f'P{i + 1}', game['scores'][i], user_ids[i] if i < len(user_ids) else None) for i in range(max_players) if i != slot]
 		top_other = max(others, key=lambda x: x[1]) if others else (None, 0, None)
-		top_game = meta_get(top_key)
-		if len(game['board']) == BOARD_SIZE and not game.get('teams') and (top_game is None or s > top_game.get('score', 0)):
-			meta_set(top_key, {
-				'player': name,
-				'user_id': uid,
-				'score': s,
-				'opponent': top_other[0] or 'P?',
-				'opponent_user_id': top_other[2],
-				'opponent_score': top_other[1],
-				'reason': reason,
-				'at': int(time.time()),
-			})
+		with DB_LOCK:
+			top_game = meta_get(top_key)
+			if len(game['board']) == BOARD_SIZE and not game.get('teams') and (top_game is None or s > top_game.get('score', 0)):
+				meta_set(top_key, {
+					'player': name,
+					'user_id': uid,
+					'score': s,
+					'opponent': top_other[0] or 'P?',
+					'opponent_user_id': top_other[2],
+					'opponent_score': top_other[1],
+					'reason': reason,
+					'at': int(time.time()),
+				})
 
 
 def send_arcade_activity(user_id: int, kind: str, ref: str, ip: str, data: dict):
