@@ -1293,16 +1293,18 @@ document.addEventListener('pointermove', onPointerMove, { passive: false });
 document.addEventListener('pointerup', onPointerUp, { passive: false });
 document.addEventListener('pointercancel', onPointerCancel);
 
+let blankOpenedAt = 0; // the tap that opens the picker also clicks whatever button appears under the finger, so early clicks are ignored
+
 function askBlankLetter(rackId, r, c, pendingIdx) {
 	blankLetters.innerHTML = '';
-	const openedAt = Date.now();
+	blankOpenedAt = Date.now();
 	for (let i = 0; i < 26; i++) {
 		const L = String.fromCharCode(65 + i);
 		const b = document.createElement('button');
 		b.className = 'blank-letter-btn';
 		b.textContent = L;
 		b.addEventListener('click', (ev) => {
-			if (Date.now() - openedAt < 400) {
+			if (Date.now() - blankOpenedAt < 400) {
 				ev.preventDefault();
 				ev.stopPropagation();
 				return;
@@ -1413,6 +1415,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 document.getElementById('btn-blank-cancel').addEventListener('click', () => {
+	if (Date.now() - blankOpenedAt < 400) return;
 	blankOverlay.classList.add('hidden');
 });
 
